@@ -1,10 +1,9 @@
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import storage from "./storage.js";
-import { getPhoto, putPhoto, listPhotoKeys, clearPhotos } from "./photos.js";
+import { getPhoto, putPhoto, listPhotoKeys, clearPhotos, deletePhoto } from "./photos.js";
 
-/* 사진 태그 자동 분류용 엔드포인트.
-   정적 사이트에서 모델 API 를 직접 부르면 키가 노출되고 CORS 도 막힌다.
-   중계 서버를 두었다면 VITE_AI_ENDPOINT 로 주소를 넣고, 없으면 태그를 손으로 고른다. */
+/* 음식 태그를 모델에 물어보고 싶을 때 쓰는 중계 서버 주소.
+   비워두면 아래 FOOD_RULES 로 기기 안에서 추천한다(기본값). */
 const AI_ENDPOINT = import.meta.env.VITE_AI_ENDPOINT || "";
 
 /* ═══════ 토큰 ═══════ */
@@ -24,6 +23,13 @@ const daysSince = (k) => (k == null ? null : diffDays(k, dkey()));
 const nowHM = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 const uid = () => Math.random().toString(36).slice(2, 9);
 const pctStr = (x) => `${Math.round((x || 0) * 100)}%`;
+const WEEK = ["일", "월", "화", "수", "목", "금", "토"];
+const prettyDate = (k) => {
+  const d = new Date(k + "T00:00:00");
+  const gap = diffDays(k, dkey());
+  const base = `${d.getMonth() + 1}월 ${d.getDate()}일 (${WEEK[d.getDay()]})`;
+  return gap === 0 ? `오늘 · ${base}` : gap === 1 ? `어제 · ${base}` : gap === -1 ? `내일 · ${base}` : `${gap > 0 ? `${gap}일 전` : `${-gap}일 뒤`} · ${base}`;
+};
 
 const PHASES = ["월경기", "난포기", "배란기", "황체기"];
 const phaseOf = (dateKey, info) => {
@@ -34,11 +40,75 @@ const phaseOf = (dateKey, info) => {
   return d < 5 ? "월경기" : d < 13 ? "난포기" : d < 16 ? "배란기" : "황체기";
 };
 
+/* ═══════ 슬롯 ═══════ */
+const SKIN_SLOTS = ["아침", "저녁"];
+const MEAL_MAIN = ["아침", "점심", "저녁"];
+const SNACK = "간식";
+const MEAL_SLOTS = [...MEAL_MAIN, SNACK];
+
+/* ═══════ 음식 → 태그 추천 (기기 안에서 동작) ═══════
+   키워드가 이름에 들어 있으면 그 태그를 얹는다. 위에서 아래로 훑으며 덮어쓰므로
+   뒤쪽 규칙이 더 세다. 추천일 뿐이라 화면에서 언제든 고칠 수 있다. */
+const FOOD_RULES = [
+  [["샐러드", "닭가슴살", "현미", "두부", "나물", "미역", "오이", "토마토", "브로콜리", "고구마", "단호박"], { oily: 0, sugar: 1 }],
+  [["회", "물회", "숙회", "초밥", "스시", "연어"], { oily: 0 }],
+  [["국", "탕", "찌개", "전골", "죽"], { oily: 1 }],
+  [["볶음", "구이", "전", "부침"], { oily: 2 }],
+  [["삼겹살", "목살", "항정살", "오겹살", "베이컨", "족발", "보쌈", "갈비", "차돌"], { oily: 3, amount: "많이" }],
+  [["장어", "곱창", "막창", "대창", "치킨", "튀김", "돈까스", "돈가스", "탕수육", "깐풍", "유린기", "감자튀김"], { oily: 3 }],
+  [["피자", "라자냐", "그라탕", "크림파스타", "까르보나라"], { oily: 2, flour: true, dairy: true }],
+  [["파스타", "스파게티", "라면", "국수", "칼국수", "우동", "짜장", "짬뽕", "냉면", "수제비", "빵", "토스트", "샌드위치", "버거", "햄버거", "만두", "떡볶이", "부침개", "전", "쿠키", "케이크", "도넛", "과자", "베이글", "크로와상"], { flour: true }],
+  [["떡볶이", "마라", "불닭", "닭발", "엽기", "낙지볶음", "제육", "쭈꾸미", "주꾸미"], { spicy: 3 }],
+  [["김치", "고추장", "비빔", "쫄면", "아귀찜", "닭갈비", "짬뽕", "김치찌개", "매운"], { spicy: 2 }],
+  [["우유", "치즈", "요거트", "요구르트", "아이스크림", "버터", "생크림", "밀크"], { dairy: true }],
+  [["라떼", "카페라떼", "카푸치노", "마키아토"], { dairy: true, caffeine: true }],
+  [["커피", "아메리카노", "에스프레소", "콜드브루", "녹차", "홍차", "말차", "콜라", "에너지드링크", "몬스터"], { caffeine: true }],
+  [["맥주", "소주", "와인", "막걸리", "위스키", "하이볼", "사케", "칵테일", "highball", "beer"], { alcohol: true }],
+  [["케이크", "초콜릿", "초코", "사탕", "젤리", "도넛", "아이스크림", "탕후루", "마카롱", "빙수", "꿀", "시럽", "에이드", "주스", "콜라", "사이다", "버블티"], { sugar: 3 }],
+  [["떡", "약과", "단팥", "잼", "시리얼"], { sugar: 2 }],
+];
+const EMPTY_TAGS = { spicy: 0, oily: 0, sugar: 0, dairy: false, flour: false, caffeine: false, alcohol: false, amount: "보통" };
+
+/** 이름에서 태그를 추천한다. { tags, hits: ["삼겹살", …] } */
+const guessTags = (rawName) => {
+  const name = String(rawName || "").toLowerCase().replace(/\s/g, "");
+  const tags = { ...EMPTY_TAGS };
+  const hits = [];
+  if (!name) return { tags, hits };
+  FOOD_RULES.forEach(([words, patch]) => {
+    const hit = words.find((w) => name.includes(w.toLowerCase().replace(/\s/g, "")));
+    if (!hit) return;
+    hits.push(hit);
+    Object.entries(patch).forEach(([k, v]) => {
+      // 강도(0~3)는 더 센 쪽을 남기고, 참/거짓과 양은 그대로 덮는다
+      if (typeof v === "number" && typeof tags[k] === "number") tags[k] = Math.max(tags[k], v);
+      else tags[k] = v;
+    });
+  });
+  return { tags, hits: [...new Set(hits)] };
+};
+
+/** 하루치 식사 태그를 사람이 읽는 한 줄로 요약한다 */
+const mealSummary = (meals) => {
+  if (!meals.length) return null;
+  const avg = (k) => meals.reduce((a, m) => a + (m.tags?.[k] || 0), 0) / meals.length;
+  const count = (k) => meals.filter((m) => m.tags?.[k]).length;
+  const parts = [];
+  const oily = avg("oily"), spicy = avg("spicy"), sugar = avg("sugar");
+  parts.push(oily >= 2.2 ? "기름진 편" : oily >= 1.2 ? "보통" : "담백한 편");
+  if (spicy >= 2) parts.push("매운 편");
+  if (sugar >= 2) parts.push("단 편");
+  [["flour", "밀가루"], ["dairy", "유제품"], ["caffeine", "카페인"], ["alcohol", "알코올"]].forEach(([k, l]) => {
+    const n = count(k);
+    if (n) parts.push(`${l} ${n}회`);
+  });
+  return parts.join(" · ");
+};
+
 /* ═══════ 초기값 ═══════ */
 const DEFAULT = {
-  settings: { mealGoal: 3, waterGoal: 8, tierLow: 5, tierMid: 15, defaultLag: "2~3일 후", defaultLead: 1 },
+  settings: { waterGoal: 8, tierLow: 5, tierMid: 15, defaultLag: "2~3일 후", defaultLead: 1 },
   cycleInfo: { lastPeriodStart: null, cycleLen: 28 },
-  healthkit: { read: false, write: false, log: [] },
   zones: [
     { id: "z1", name: "이마", detailed: false, subs: [] },
     { id: "z2", name: "코", detailed: false, subs: [] },
@@ -64,8 +134,8 @@ const DEFAULT = {
   feels: ["매끈함", "촉촉함", "따가움", "화끈거림", "유분감", "무거움", "겉돎"],
   symptoms: ["소화불편", "속쓰림", "더부룩함"],
   presets: [
-    { id: "r1", name: "아침 루틴", items: ["p1", "p2", "p6"] },
-    { id: "r2", name: "저녁 루틴", items: ["p1", "p3", "p7", "p8"] },
+    { id: "r1", name: "아침 루틴", slot: "아침", items: ["p1", "p2", "p6"] },
+    { id: "r2", name: "저녁 루틴", slot: "저녁", items: ["p1", "p3", "p7", "p8"] },
   ],
   cycles: [
     { id: "c1", name: "듀얼소닉 프로페셔널 알파", part: "피부", cycleDays: 7, lead: 1, icon: "⚡️", lastDone: null },
@@ -75,12 +145,20 @@ const DEFAULT = {
     { id: "c5", name: "체형 점검", part: "바디", cycleDays: 30, lead: 3, icon: "📐", lastDone: null },
     { id: "c6", name: "주간 얼굴 사진", part: "얼굴", cycleDays: 7, lead: 1, icon: "📷", lastDone: null },
   ],
+  /* 운동은 근육과 따로 등록하고, moveIds 로 이어 붙인다.
+     한 운동을 여러 근육에 물릴 수 있다(예: 폼롤러). */
+  moves: [
+    { id: "mv1", name: "소파 스트레칭" }, { id: "mv2", name: "폼롤러" },
+    { id: "mv3", name: "목 이완 스트레칭" }, { id: "mv4", name: "힙브릿지" },
+    { id: "mv5", name: "마사지볼" }, { id: "mv6", name: "발가락 벌리기" },
+    { id: "mv7", name: "턱 당기기" },
+  ],
   muscles: [
-    { id: "m1", name: "장요근", status: "단축", cycleDays: 2, lead: 1, icon: "🦵", lastCare: null, moves: ["소파 스트레칭", "폼롤러"] },
-    { id: "m2", name: "흉쇄유돌근", status: "단축", cycleDays: 3, lead: 1, icon: "🧣", lastCare: null, moves: ["목 이완 스트레칭"] },
-    { id: "m3", name: "둔근", status: "약화", cycleDays: 2, lead: 1, icon: "🍑", lastCare: null, moves: ["힙브릿지", "마사지볼"] },
-    { id: "m4", name: "발 내재근", status: "약화", cycleDays: 3, lead: 1, icon: "🦶", lastCare: null, moves: ["발가락 벌리기"] },
-    { id: "m5", name: "심부경부굴곡근", status: "약화", cycleDays: 3, lead: 1, icon: "🙆‍♀️", lastCare: null, moves: ["턱 당기기"] },
+    { id: "m1", name: "장요근", status: "단축", cycleDays: 2, lead: 1, icon: "🦵", lastCare: null, moveIds: ["mv1", "mv2"] },
+    { id: "m2", name: "흉쇄유돌근", status: "단축", cycleDays: 3, lead: 1, icon: "🧣", lastCare: null, moveIds: ["mv3"] },
+    { id: "m3", name: "둔근", status: "약화", cycleDays: 2, lead: 1, icon: "🍑", lastCare: null, moveIds: ["mv4", "mv5"] },
+    { id: "m4", name: "발 내재근", status: "약화", cycleDays: 3, lead: 1, icon: "🦶", lastCare: null, moveIds: ["mv6"] },
+    { id: "m5", name: "심부경부굴곡근", status: "약화", cycleDays: 3, lead: 1, icon: "🙆‍♀️", lastCare: null, moveIds: ["mv7"] },
   ],
   faceTools: [
     { id: "f1", name: "옥 괄사 (넓은 면)", target: "볼·광대", cycleDays: 2, lead: 1, icon: "💎", lastUsed: null },
@@ -96,7 +174,13 @@ const DEFAULT = {
     ],
     good: ["나이아신아마이드", "살리실릭애씨드", "아젤라익애씨드", "판테놀"],
   },
-  hypotheses: [], savedMeals: [], photos: [], days: {},
+  hypotheses: [], photos: [], days: {},
+  // 매번 태그를 다시 고르지 않아도 되게, 자주 마시는 음료 몇 개를 기본으로 넣어둔다.
+  savedMeals: [
+    { id: "sm1", name: "아메리카노", tags: guessTags("아메리카노").tags },
+    { id: "sm2", name: "카페라떼", tags: guessTags("카페라떼").tags },
+    { id: "sm3", name: "물 한 컵", tags: { ...EMPTY_TAGS } },
+  ],
 };
 
 const WASH_LV = ["대충", "보통", "꼼꼼히"];
@@ -108,20 +192,83 @@ const VERDICTS = ["맞음", "테스트중", "안맞음"];
 const ICONS = ["✨", "⭐️", "❤️", "💖", "💧", "🌸", "🍋", "🧖‍♀️", "🧽", "⚡️", "💡", "📷", "📐", "💪", "🦵", "🍑", "🦶", "🧣", "🙆‍♀️", "💎", "🪮", "🌙", "🍽️", "😴", "🧠"];
 const LV_TEXT = ["없음", "약간", "여러 개", "심함"];
 const STAGES = ["보관중", "테스트중", "일상", "중단"];
+const FEELS_CARE = ["시원함", "변화없음", "더 뻐근함"];
 const TEST_DAYS = 14;
 
-/* ═══════ 소품 ═══════ */
+/* ═══════ 하루 기록 읽기 도우미 ═══════
+   세안·도포가 슬롯(아침/저녁)으로 나뉘어서, 하루 전체를 볼 때 쓰는 것들 */
+const washOf = (d, slot) => d?.skin?.wash?.[slot] || null;
+const allCleansers = (d) => Object.values(d?.skin?.wash || {}).flatMap((w) => w?.cleansers || []);
+const allWashZones = (d) => Object.values(d?.skin?.wash || {}).reduce((a, w) => ({ ...a, ...(w?.zones || {}) }), {});
+const appliedOf = (d, slot) => (d?.skin?.applied || []).filter((a) => !slot || a.slot === slot);
+const mealsOf = (d, slot) => (d?.gut?.meals || []).filter((m) => !slot || m.slot === slot);
+/* 그 슬롯에 뭐라도 기록됐나 */
+const skinSlotDone = (d, slot) => !!(washOf(d, slot)?.cleansers?.length || Object.keys(washOf(d, slot)?.zones || {}).length || appliedOf(d, slot).length);
+
+/* ═══════ 예전 기록 이어받기 ═══════ */
+const migrateDay = (d) => {
+  if (!d) return d;
+  const out = { ...d };
+  if (d.skin) {
+    const sk = { ...d.skin };
+    // 예전엔 wash 가 { cleansers, zones } 평면 구조였다 → 저녁 슬롯으로 옮긴다
+    if (sk.wash && (Array.isArray(sk.wash.cleansers) || sk.wash.zones)) {
+      sk.wash = { 저녁: { cleansers: sk.wash.cleansers || [], zones: sk.wash.zones || {} } };
+    }
+    sk.applied = (sk.applied || []).map((a) => ({ ...a, id: a.id || uid(), slot: a.slot || "저녁" }));
+    out.skin = sk;
+  }
+  if (d.gut) {
+    out.gut = { ...d.gut, meals: (d.gut.meals || []).map((m) => ({ ...m, id: m.id || uid(), slot: m.slot || "점심" })) };
+  }
+  if (d.muscle) out.muscle = d.muscle.map((m) => ({ ...m, id: m.id || uid() }));
+  return out;
+};
+
+const migrate = (raw) => {
+  const s = { ...DEFAULT, ...(raw || {}) };
+  s.settings = { ...DEFAULT.settings, ...(raw?.settings || {}) };
+  s.cycleInfo = { ...DEFAULT.cycleInfo, ...(raw?.cycleInfo || {}) };
+  s.profile = { ...DEFAULT.profile, ...(raw?.profile || {}) };
+
+  // 예전엔 근육이 moves: ["이름", …] 를 직접 들고 있었다 → 운동 마스터로 분리
+  if (!Array.isArray(raw?.moves)) {
+    const moves = [];
+    const byName = new Map();
+    const pick = (nm) => {
+      if (!byName.has(nm)) { const id = uid(); byName.set(nm, id); moves.push({ id, name: nm }); }
+      return byName.get(nm);
+    };
+    s.muscles = (raw?.muscles || DEFAULT.muscles).map((m) => ({
+      ...m,
+      moveIds: m.moveIds || (m.moves || []).map(pick),
+    }));
+    s.moves = moves.length ? moves : DEFAULT.moves;
+  }
+  s.muscles = (s.muscles || []).map((m) => {
+    const { moves, ...rest } = m;
+    return { ...rest, moveIds: m.moveIds || [] };
+  });
+  s.presets = (s.presets || []).map((p) => ({ ...p, slot: p.slot || "아침" }));
+  s.days = Object.fromEntries(Object.entries(raw?.days || {}).map(([k, d]) => [k, migrateDay(d)]));
+  return s;
+};
+
+/* ═══════ 소품 ═══════
+   ⚠️ 여기 있는 컴포넌트는 전부 모듈 최상단에 둔다.
+   화면 컴포넌트 안에서 정의하면 글자 하나 칠 때마다 함수가 새로 만들어지고,
+   리액트가 그걸 "다른 컴포넌트"로 보고 통째로 다시 그린다 → 입력창 포커스가 날아간다. */
 const Card = ({ children, style }) => <div className="rounded-3xl p-5" style={{ background: C.card, ...style }}>{children}</div>;
 const SectionTitle = ({ children, right }) => (
   <div className="flex items-center justify-between mb-3">
     <div className="text-base font-bold" style={{ color: C.ink }}>{children}</div>{right}
   </div>
 );
-const Chip = ({ active, onClick, children, tone }) => (
+const Chip = ({ active, onClick, children, tone, style }) => (
   <button onClick={onClick} className="px-3 py-2 rounded-xl text-sm font-semibold"
     style={{
       background: active ? (tone === "warn" ? C.redSoft : tone === "pink" ? C.pinkSoft : C.accentSoft) : C.graySoft,
-      color: active ? (tone === "warn" ? C.red : tone === "pink" ? C.pink : C.accentText) : C.sub, border: "none",
+      color: active ? (tone === "warn" ? C.red : tone === "pink" ? C.pink : C.accentText) : C.sub, border: "none", ...style,
     }}>{children}</button>
 );
 const Badge = ({ tone = "gray", children }) => {
@@ -158,7 +305,11 @@ const Btn = ({ children, onClick, disabled, kind = "primary", className = "" }) 
       style={{ ...st, border: "none", opacity: disabled ? 0.5 : 1 }}>{children}</button>
   );
 };
-/* 접히는 리스트 항목 */
+const Toggle = ({ on, onClick }) => (
+  <button onClick={onClick} className="w-12 h-7 rounded-full relative shrink-0" style={{ background: on ? C.accent : C.graySoft, border: "none" }}>
+    <span className="absolute top-1 w-5 h-5 rounded-full bg-white transition-all" style={{ left: on ? 26 : 4 }} />
+  </button>
+);
 const Chevron = ({ open }) => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" className="shrink-0"
     style={{ transform: open ? "rotate(90deg)" : "none", transition: "transform .15s" }}>
@@ -193,9 +344,86 @@ const Row = ({ icon, title, sub, open, onToggle, onLongPress, right, children, s
     </div>
   );
 };
+/* 설정 화면의 접이식 묶음 · 정렬바 · 목록 편집기 — 전부 모듈 최상단 */
+const Acc = ({ id, title, desc, openId, setOpen, children }) => (
+  <Card style={{ padding: 0, overflow: "hidden" }}>
+    <button onClick={() => setOpen(openId === id ? "" : id)} className="w-full text-left p-5" style={{ background: "none", border: "none" }}>
+      <div className="flex items-center justify-between">
+        <div>
+          <div className="text-base font-bold" style={{ color: C.ink }}>{title}</div>
+          <div className="text-xs mt-0.5" style={{ color: C.sub }}>{desc}</div>
+        </div>
+        <Chevron open={openId === id} />
+      </div>
+    </button>
+    {openId === id && <div className="px-5 pb-5">{children}</div>}
+  </Card>
+);
+const SortBar = ({ active, label, onDone }) => active ? (
+  <div className="flex items-center gap-2 mb-2 p-2.5 rounded-2xl" style={{ background: C.accentSoft }}>
+    <span className="text-xs font-bold flex-1" style={{ color: C.accentText }}>↕️ {label} 순서 변경 중</span>
+    <button onClick={onDone} className="px-3 py-1.5 rounded-xl text-xs font-bold" style={{ background: C.accent, color: "#fff", border: "none" }}>완료</button>
+  </div>
+) : <div className="text-xs mb-2" style={{ color: C.gray }}>길게 누르면 순서를 바꿀 수 있어요</div>;
+const IconPick = ({ cur, onPick }) => (
+  <div className="flex flex-wrap gap-1 mb-2">
+    {ICONS.map((ic) => (
+      <button key={ic} onClick={() => onPick(ic)} className="w-8 h-8 rounded-lg text-base"
+        style={{ background: cur === ic ? C.accentSoft : C.card, border: "none" }}>{ic}</button>
+    ))}
+  </div>
+);
+const TagEditor = ({ list, onChange, placeholder, tone }) => {
+  const [v, setV] = useState("");
+  const mv = (i, d) => {
+    const a = [...list], j = i + d;
+    if (j < 0 || j >= a.length) return;
+    [a[i], a[j]] = [a[j], a[i]];
+    onChange(a);
+  };
+  return (
+    <>
+      <div className="space-y-1.5 mb-2">
+        {list.map((t, i) => (
+          <div key={t + i} className="flex items-center gap-1.5">
+            <span className="flex-1 text-sm font-semibold px-3 py-2 rounded-xl"
+              style={{ background: tone === "pink" ? C.pinkSoft : C.accentSoft, color: tone === "pink" ? C.pink : C.accentText }}>{t}</span>
+            <button onClick={() => mv(i, -1)} className="w-8 h-8 rounded-lg text-xs font-extrabold" style={{ background: C.card, color: C.accentText, border: "none" }}>↑</button>
+            <button onClick={() => mv(i, 1)} className="w-8 h-8 rounded-lg text-xs font-extrabold" style={{ background: C.card, color: C.accentText, border: "none" }}>↓</button>
+            <button onClick={() => onChange(list.filter((_, j) => j !== i))}
+              className="w-8 h-8 rounded-lg text-xs font-extrabold" style={{ background: C.redSoft, color: C.red, border: "none" }}>✕</button>
+          </div>
+        ))}
+        {list.length === 0 && <div className="text-xs" style={{ color: C.sub }}>항목이 없어요. 아래에서 추가해 주세요.</div>}
+      </div>
+      <div className="flex gap-2">
+        <Input value={v} onChange={(e) => setV(e.target.value)} placeholder={placeholder} className="flex-1" />
+        <Chip active tone={tone} onClick={() => { if (v.trim()) { onChange(list.concat([v.trim()])); setV(""); } }}>추가</Chip>
+      </div>
+    </>
+  );
+};
 
-/* 사진을 줄여 Blob 으로 돌려준다. IndexedDB 에는 dataURL 문자열 대신 Blob 을 넣는다
-   (같은 사진이 base64 보다 25% 가볍고, 화면에는 objectURL 로 붙일 수 있다). */
+/* 날짜 이동 막대 — 지난 날짜에도 기록할 수 있다 */
+const DateBar = ({ date, setDate, isToday }) => (
+  <div className="flex items-center gap-2 mb-4 p-2 rounded-2xl" style={{ background: isToday ? C.card : C.accentSoft }}>
+    <button onClick={() => setDate(addDays(date, -1))} className="w-9 h-9 rounded-xl text-base font-extrabold shrink-0"
+      style={{ background: C.graySoft, color: C.accentText, border: "none" }}>‹</button>
+    <div className="flex-1 text-center min-w-0">
+      <div className="text-sm font-extrabold truncate" style={{ color: isToday ? C.ink : C.accentText }}>{prettyDate(date)}</div>
+      <input type="date" value={date} max={dkey()} onChange={(e) => e.target.value && setDate(e.target.value)}
+        className="text-xs mt-0.5" style={{ background: "none", border: "none", color: C.sub, outline: "none" }} />
+    </div>
+    <button onClick={() => setDate(addDays(date, 1))} disabled={isToday}
+      className="w-9 h-9 rounded-xl text-base font-extrabold shrink-0"
+      style={{ background: C.graySoft, color: C.accentText, border: "none", opacity: isToday ? 0.35 : 1 }}>›</button>
+    {!isToday && (
+      <button onClick={() => setDate(dkey())} className="px-3 h-9 rounded-xl text-xs font-bold shrink-0"
+        style={{ background: C.accent, color: "#fff", border: "none" }}>오늘</button>
+    )}
+  </div>
+);
+
 const shrink = (file, max = 520) => new Promise((res, rej) => {
   const url = URL.createObjectURL(file);
   const im = new Image();
@@ -212,44 +440,121 @@ const shrink = (file, max = 520) => new Promise((res, rej) => {
 });
 
 /* ═══════ 홈 ═══════ */
-function HomeTab({ state, setState, day, setDay, pct, board, doBoard, bestPattern, causeLabel, tierOf, tierMsg, setTab, hkWrite, todayPhase, alerts, testInfo, productInfo, fetchWeather, wxBusy, wxErr }) {
+const Tile = ({ it, onDo }) => {
+  const tone = it.over ? C.red : it.due ? C.yellow : C.green;
+  const soft = it.over ? C.redSoft : it.due ? C.yellowSoft : C.greenSoft;
+  const head = it.gap === null ? "처음" : it.over ? `+${it.gap - it.cycleDays + 1}일` : `D-${Math.max(0, it.left)}`;
+  return (
+    <div className="rounded-3xl p-4" style={{ background: C.card }}>
+      <div className="flex items-center gap-1.5 mb-2">
+        <span className="text-base">{it.icon}</span>
+        <span className="w-2 h-2 rounded-full" style={{ background: tone }} />
+        <span className="text-xs font-semibold truncate flex-1" style={{ color: C.sub }}>{it.part}</span>
+      </div>
+      <div className="text-sm font-bold mb-1 leading-tight" style={{ color: C.ink, minHeight: 34 }}>{it.name}</div>
+      <div className="flex items-baseline gap-1.5 mb-2">
+        <span className="text-xl font-extrabold" style={{ color: tone }}>{head}</span>
+        <span className="text-xs" style={{ color: C.sub }}>{it.gap === null ? "기록 없음" : `${it.gap}일째`}</span>
+      </div>
+      <Bar pct={it.ratio} color={tone} />
+      <button onClick={() => onDo(it)} className="w-full mt-3 py-2 rounded-xl text-xs font-bold"
+        style={{ background: soft, color: tone, border: "none" }}>했어요 ✓</button>
+    </div>
+  );
+};
+
+/* 슬롯 하나짜리 상태 표시 — 현황판은 보여주기만 한다. 탭을 누른다고 값이 바뀌면 안 되고,
+   기록하려면 해당 탭으로 직접 이동해야 한다. */
+const SlotChip = ({ label, done, extra }) => (
+  <span className="px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5"
+    style={{ background: done ? C.greenSoft : C.graySoft, color: done ? C.green : C.sub }}>
+    <span>{done ? "●" : "○"}</span>{label}{extra ? <span style={{ opacity: 0.75 }}>{extra}</span> : null}
+  </span>
+);
+
+/* 가로 스크롤 카드 줄 — 두 장만 보이고 옆으로 밀어 더 본다 */
+const HScroll = ({ children }) => (
+  <div className="flex gap-3 overflow-x-auto pb-1 -mx-4 px-4" style={{ scrollSnapType: "x mandatory", WebkitOverflowScrolling: "touch" }}>
+    {React.Children.map(children, (c) => (
+      <div className="shrink-0" style={{ width: "calc(50% - 6px)", scrollSnapAlign: "start" }}>{c}</div>
+    ))}
+  </div>
+);
+
+function HomeTab({ state, setState, day, setDay, progress, board, doBoard, bestPattern, causeLabel, tierOf, tierMsg, setTab, todayPhase, alerts, testInfo, productInfo, fetchWeather, wxBusy, wxErr, isToday }) {
   const c = day.common || {};
   const setCommon = (p) => setDay({ common: { ...c, ...p } });
   const due = board.filter((b) => b.due), soon = board.filter((b) => !b.due);
-  const toneOf = (p) => (p >= 0.8 ? C.green : p > 0 ? C.yellow : C.gray);
-
-  const Tile = ({ it }) => {
-    const tone = it.over ? C.red : it.due ? C.yellow : C.green;
-    const soft = it.over ? C.redSoft : it.due ? C.yellowSoft : C.greenSoft;
-    const head = it.gap === null ? "처음" : it.over ? `+${it.gap - it.cycleDays + 1}일` : `D-${Math.max(0, it.left)}`;
-    return (
-      <div className="rounded-3xl p-4" style={{ background: C.card }}>
-        <div className="flex items-center gap-1.5 mb-2">
-          <span className="text-base">{it.icon}</span>
-          <span className="w-2 h-2 rounded-full" style={{ background: tone }} />
-          <span className="text-xs font-semibold truncate flex-1" style={{ color: C.sub }}>{it.part}</span>
-        </div>
-        <div className="text-sm font-bold mb-1 leading-tight" style={{ color: C.ink, minHeight: 34 }}>{it.name}</div>
-        <div className="flex items-baseline gap-1.5 mb-2">
-          <span className="text-xl font-extrabold" style={{ color: tone }}>{head}</span>
-          <span className="text-xs" style={{ color: C.sub }}>{it.gap === null ? "기록 없음" : `${it.gap}일째`}</span>
-        </div>
-        <Bar pct={it.ratio} color={tone} />
-        <button onClick={() => doBoard(it)} className="w-full mt-3 py-2 rounded-xl text-xs font-bold"
-          style={{ background: soft, color: tone, border: "none" }}>했어요 ✓</button>
-      </div>
-    );
-  };
+  const meals = mealsOf(day);
+  const summary = mealSummary(meals);
 
   return (
     <div className="space-y-4">
+      {/* ── 오늘 진행: 퍼센트 대신 "무엇을 했고 무엇이 남았나" ── */}
+      <Card>
+        <SectionTitle right={<Badge tone={progress.allDone ? "green" : "accent"}>{progress.doneCount}/{progress.totalCount}</Badge>}>
+          🗒️ {isToday ? "오늘" : "이 날"} 기록 현황
+        </SectionTitle>
+
+        <div className="mb-3">
+          <div className="text-xs font-semibold mb-1.5" style={{ color: C.sub }}>✨ 피부 · 세안/화장품</div>
+          <div className="flex gap-1.5 flex-wrap">
+            {progress.skin.map((s) => <SlotChip key={s.slot} label={s.slot} done={s.done} />)}
+            <SlotChip label="상태 확인" done={progress.skinResult} />
+          </div>
+        </div>
+
+        <div className="mb-3">
+          <div className="text-xs font-semibold mb-1.5" style={{ color: C.sub }}>🍽️ 식사</div>
+          <div className="flex gap-1.5 flex-wrap">
+            {progress.meal.map((s) => <SlotChip key={s.slot} label={s.slot} done={s.done} />)}
+            {progress.snacks > 0 && <SlotChip label="간식" done extra={`${progress.snacks}`} />}
+          </div>
+        </div>
+
+        <div className="mb-3">
+          <div className="text-xs font-semibold mb-1.5" style={{ color: C.sub }}>💪 바디 · 하고 싶은 날만</div>
+          <div className="flex gap-1.5 flex-wrap items-center">
+            <SlotChip label="케어" done={progress.body.done} extra={progress.body.n ? `${progress.body.n}건` : ""} />
+            {progress.body.dueLeft > 0 && <span className="text-xs" style={{ color: C.sub }}>주기 도래 {progress.body.dueLeft}곳 남음</span>}
+          </div>
+        </div>
+
+        <div>
+          <div className="text-xs font-semibold mb-1.5" style={{ color: C.sub }}>❤️ 컨디션</div>
+          <div className="flex gap-1.5 flex-wrap">
+            <SlotChip label="수면" done={!!c.sleep} />
+            <SlotChip label="스트레스" done={!!c.stress} />
+            <SlotChip label="물" done={(c.water || 0) >= state.settings.waterGoal} extra={`${c.water || 0}/${state.settings.waterGoal}`} />
+          </div>
+        </div>
+      </Card>
+
+      {/* ── 식사 요약: 케어와 섞이지 않게 따로 ── */}
+      {meals.length > 0 && (
+        <Card style={{ borderLeft: `4px solid ${C.green}` }}>
+          <SectionTitle right={<Badge tone="green">{meals.length}끼</Badge>}>🍽️ {isToday ? "오늘" : "이 날"} 식사</SectionTitle>
+          <div className="text-sm font-bold mb-2" style={{ color: C.ink }}>{summary}</div>
+          {MEAL_SLOTS.map((slot) => {
+            const list = mealsOf(day, slot);
+            if (!list.length) return null;
+            return (
+              <div key={slot} className="flex items-start gap-2 text-sm mb-1">
+                <span className="text-xs font-bold w-8 shrink-0 pt-0.5" style={{ color: C.sub }}>{slot}</span>
+                <span className="flex-1" style={{ color: C.ink }}>{list.map((m) => m.name).join(", ")}</span>
+              </div>
+            );
+          })}
+        </Card>
+      )}
+
       <div className="flex items-center justify-between px-1">
         <div className="text-base font-extrabold" style={{ color: C.ink }}>⭐️ 지금 할 때 됐어요</div>
         <Badge tone={due.length ? "red" : "green"}>{due.length}건</Badge>
       </div>
       {due.length === 0
         ? <Card><div className="text-sm" style={{ color: C.sub }}>다 챙겼어요! 오늘은 여유롭네요 ✨</div></Card>
-        : <div className="grid grid-cols-2 gap-3">{due.map((it) => <Tile key={it.key} it={it} />)}</div>}
+        : <HScroll>{due.map((it) => <Tile key={it.key} it={it} onDo={doBoard} />)}</HScroll>}
 
       <div className="flex items-center justify-between px-1 pt-1">
         <div className="text-base font-extrabold" style={{ color: C.ink }}>🗓️ 다가오는 항목</div>
@@ -257,7 +562,7 @@ function HomeTab({ state, setState, day, setDay, pct, board, doBoard, bestPatter
       </div>
       {soon.length === 0
         ? <Card><div className="text-sm" style={{ color: C.sub }}>표시할 항목이 없어요.</div></Card>
-        : <div className="grid grid-cols-2 gap-3">{soon.map((it) => <Tile key={it.key} it={it} />)}</div>}
+        : <HScroll>{soon.map((it) => <Tile key={it.key} it={it} onDo={doBoard} />)}</HScroll>}
 
       {(alerts.testing.length > 0 || alerts.stock.length > 0 || alerts.pao.length > 0) && (
         <Card style={{ borderLeft: `4px solid ${C.yellow}` }}>
@@ -285,22 +590,14 @@ function HomeTab({ state, setState, day, setDay, pct, board, doBoard, bestPatter
       )}
 
       <Card>
-        <SectionTitle right={<Badge tone="accent">전체 {pctStr(pct.total)}</Badge>}>📊 오늘 입력률</SectionTitle>
-        <Bar pct={pct.total} />
-        <div className="flex gap-3 mt-4">
-          {[["✨ 피부", pct.skin, "skin"], ["💪 바디", pct.muscle, "muscle"], ["🍽️ 이너", pct.gut, "gut"]].map(([l, p, t]) => (
-            <button key={l} onClick={() => setTab(t)} className="flex-1 text-left" style={{ background: "none", border: "none", padding: 0 }}>
-              <div className="text-xs font-semibold mb-1" style={{ color: C.sub }}>{l}</div>
-              <div className="text-xl font-extrabold mb-1.5" style={{ color: p > 0 ? C.ink : C.gray }}>{pctStr(p)}</div>
-              <Bar pct={p} color={toneOf(p)} />
-            </button>
-          ))}
-        </div>
-      </Card>
-
-      <Card>
         <SectionTitle right={todayPhase ? <Badge tone="pink">🌸 {todayPhase}</Badge> : null}>❤️ 공통 컨디션</SectionTitle>
-        <Field label="😴 수면">
+        <Field label="😴 수면 · 애플 건강 앱에 뜨는 시간을 그대로 입력해도 돼요">
+          <div className="flex items-center gap-2 mb-1.5">
+            <input type="number" min="0" max="14" step="0.5" placeholder="시간"
+              value={c.sleepHours ?? ""} onChange={(e) => { const v = e.target.value; setCommon({ sleepHours: v === "" ? null : Number(v) }); }}
+              className="w-20 px-3 py-2 rounded-xl text-sm" style={{ background: C.card, border: `1px solid ${C.line}`, color: C.ink, outline: "none" }} />
+            <span className="text-xs" style={{ color: C.sub }}>시간</span>
+          </div>
           <div className="flex flex-wrap gap-1.5">
             {["6시간 이하", "7시간", "8시간 이상"].map((v) => (
               <Chip key={v} active={c.sleep === v} onClick={() => setCommon({ sleep: c.sleep === v ? null : v })}>{v}</Chip>
@@ -320,7 +617,7 @@ function HomeTab({ state, setState, day, setDay, pct, board, doBoard, bestPatter
           </div>
           <div className="flex gap-1.5">
             <Chip onClick={() => setCommon({ water: Math.max(0, (c.water || 0) - 1) })}>−1</Chip>
-            <Chip active onClick={() => { setCommon({ water: (c.water || 0) + 1 }); hkWrite("물 섭취 250ml"); }}>+1잔</Chip>
+            <Chip active onClick={() => { setCommon({ water: (c.water || 0) + 1 }); }}>+1잔</Chip>
           </div>
         </div>
         <div className="pt-3" style={{ borderTop: `1px solid ${C.line}` }}>
@@ -336,36 +633,14 @@ function HomeTab({ state, setState, day, setDay, pct, board, doBoard, bestPatter
       </Card>
 
       <Card>
-        <SectionTitle>🍎 HealthKit 연동</SectionTitle>
-        {[["read", "읽기", "수면 · 활동량 · 생리주기를 가져와요"], ["write", "쓰기", "물 섭취 · 케어 세션을 건강 앱에 기록해요"]].map(([k, l, d]) => (
-          <div key={k} className="flex items-center justify-between mb-3">
-            <div className="flex-1 pr-3">
-              <div className="text-sm font-bold" style={{ color: C.ink }}>{l}</div>
-              <div className="text-xs mt-0.5" style={{ color: C.sub }}>{d}</div>
-            </div>
-            <button onClick={() => {
-              const on = !state.healthkit[k];
-              setState((s) => ({ ...s, healthkit: { ...s.healthkit, [k]: on } }));
-              if (k === "read") setCommon(on ? { activity: "7,842보 (시뮬)", hkSleep: "7시간 12분 (시뮬)" } : { activity: null, hkSleep: null });
-            }} className="w-12 h-7 rounded-full relative shrink-0" style={{ background: state.healthkit[k] ? C.accent : C.graySoft, border: "none" }}>
-              <span className="absolute top-1 w-5 h-5 rounded-full bg-white transition-all" style={{ left: state.healthkit[k] ? 26 : 4 }} />
-            </button>
-          </div>
-        ))}
-        {state.healthkit.read && (
-          <div className="flex flex-wrap gap-2 mb-2">
-            <Badge tone="accent">🚶 {c.activity}</Badge><Badge tone="accent">😴 {c.hkSleep}</Badge>
-            {todayPhase && <Badge tone="pink">🌸 {todayPhase}</Badge>}
-          </div>
-        )}
-        {state.healthkit.write && (state.healthkit.log || []).length > 0 && (
-          <div className="rounded-xl p-3 mb-2" style={{ background: C.graySoft }}>
-            <div className="text-xs font-bold mb-1" style={{ color: C.sub }}>건강 앱으로 내보낸 기록</div>
-            {(state.healthkit.log || []).slice(-4).reverse().map((l, i) => <div key={i} className="text-xs" style={{ color: C.ink }}>{l.t} · {l.what}</div>)}
-          </div>
-        )}
+        <SectionTitle>🍎 애플 건강 앱 연동</SectionTitle>
+        <div className="text-sm mb-2" style={{ color: C.ink }}>
+          이 앱은 사파리로 열리는 웹앱(PWA)이라, 애플 건강 앱의 수면·걸음수를 자동으로 가져올 방법이 없어요.
+        </div>
         <div className="text-xs p-3 rounded-xl" style={{ background: C.graySoft, color: C.sub }}>
-          실제 권한 요청과 저장은 iOS 네이티브 앱 단계에서 붙습니다.
+          HealthKit은 iOS 앱에만 열려 있는 기능이라 웹 페이지에는 애초에 권한 창 자체가 뜨지 않아요.
+          실제로 연동하려면 앱스토어에 올리는 네이티브 앱으로 다시 만들어야 해요.
+          지금은 건강 앱을 열어서 숫자를 확인한 뒤, 위 수면 칸에 그대로 옮겨 적는 게 제일 가까운 방법이에요.
         </div>
       </Card>
 
@@ -386,113 +661,232 @@ function HomeTab({ state, setState, day, setDay, pct, board, doBoard, bestPatter
     </div>
   );
 }
+/* ═══════ 피부 ═══════
+   세안 강도·피부 상태는 "탭 = 확정"이 아니라 초안을 만들고 저장 버튼을 눌러야 기록된다.
+   날짜/슬롯이 바뀌면 아래 두 카드는 key 로 통째로 다시 마운트돼서, 저장 안 한 초안은
+   자연히 버려지고 그 날짜·슬롯에 실제로 저장된 값만 다시 보여준다. */
+const WashStrengthCard = ({ zones, initial, onSave }) => {
+  const [draft, setDraft] = useState(initial || {});
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial || {});
+  const cycle = (name) => setDraft((d) => ({ ...d, [name]: WASH_LV[(WASH_LV.indexOf(d[name]) + 1) % WASH_LV.length] }));
+  return (
+    <Field label="부위별 세정 강도 · 탭해서 바꾸고 저장">
+      <div className="grid grid-cols-4 gap-2 mb-2">
+        {zones.map((z) => {
+          const v = draft[z.name];
+          return (
+            <button key={z.id} onClick={() => cycle(z.name)} className="rounded-2xl py-3 text-center" style={{ background: v ? C.accentSoft : C.graySoft, border: "none" }}>
+              <div className="text-sm font-bold" style={{ color: v ? C.accentText : C.sub }}>{z.name}</div>
+              <div className="text-xs mt-0.5" style={{ color: v ? C.accentText : C.gray }}>{v || "미입력"}</div>
+            </button>
+          );
+        })}
+      </div>
+      <Btn kind={dirty ? "primary" : "ghost"} className="w-full py-2! text-xs" disabled={!dirty} onClick={() => onSave(draft)}>
+        {dirty ? "저장" : "저장됨"}
+      </Btn>
+    </Field>
+  );
+};
 
-/* ═══════ 피부 ═══════ */
-function SkinTab({ state, setState, day, setDay, flash, pct }) {
+const SkinResultCard = ({ zones, acneTypes, initial, onSave }) => {
+  const [draft, setDraft] = useState(initial || { zones: {}, subs: {}, types: {} });
+  const [detailZone, setDetailZone] = useState(null);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial || { zones: {}, subs: {}, types: {} });
+  const tColor = (v) => v === undefined ? C.graySoft : v === 0 ? C.greenSoft : v === 1 ? C.yellowSoft : v === 2 ? "#F7D9C4" : C.redSoft;
+  const tText = (v) => v === undefined ? "미입력" : LV_TEXT[v];
+  const cycleTrouble = (z) => setDraft((d) => ({ ...d, zones: { ...d.zones, [z]: d.zones[z] === undefined ? 0 : (d.zones[z] + 1) % 4 } }));
+  const setSub = (zone, sub, v) => setDraft((d) => ({ ...d, subs: { ...d.subs, [`${zone}>${sub}`]: v } }));
+  const toggleType = (zone, t) => setDraft((d) => {
+    const cur = d.types[zone] || [];
+    return { ...d, types: { ...d.types, [zone]: cur.includes(t) ? cur.filter((x) => x !== t) : cur.concat(t) } };
+  });
+
+  return (
+    <Card>
+      <SectionTitle right={dirty ? <Badge tone="accent">저장 안 됨</Badge> : null}>🔎 피부 상태 <span className="text-xs font-normal" style={{ color: C.sub }}>· 하루 한 번 · 탭 후 저장</span></SectionTitle>
+      <div className="grid grid-cols-4 gap-2 mb-2">
+        {zones.map((z) => {
+          const v = draft.zones[z.name];
+          return (
+            <div key={z.id}>
+              <button onClick={() => cycleTrouble(z.name)} className="w-full rounded-2xl py-3 text-center" style={{ background: tColor(v), border: "none" }}>
+                <div className="text-sm font-bold" style={{ color: v >= 2 ? C.red : C.ink }}>{z.name}</div>
+                <div className="text-xs mt-0.5" style={{ color: v >= 2 ? C.red : C.sub }}>{tText(v)}</div>
+              </button>
+              {z.detailed && (
+                <button onClick={() => setDetailZone(detailZone === z.name ? null : z.name)} className="w-full mt-1 py-1 rounded-lg text-xs font-bold"
+                  style={{ background: detailZone === z.name ? C.accent : C.accentSoft, color: detailZone === z.name ? "#fff" : C.accentText, border: "none" }}>
+                  자세히
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {detailZone && (() => {
+        const z = zones.find((x) => x.name === detailZone);
+        return (
+          <div className="rounded-2xl p-3 mt-3 mb-3" style={{ background: C.graySoft }}>
+            <div className="text-sm font-extrabold mb-2" style={{ color: C.ink }}>🔬 {detailZone} 세부 기록</div>
+            <Field label="세부 위치별 정도">
+              {z.subs.map((s) => {
+                const v = draft.subs[`${detailZone}>${s}`];
+                return (
+                  <div key={s} className="flex items-center gap-1.5 mb-1.5 flex-wrap">
+                    <span className="text-xs font-bold w-20" style={{ color: C.ink }}>{s}</span>
+                    {[0, 1, 2, 3].map((n) => (
+                      <Chip key={n} active={v === n} tone={n >= 2 ? "warn" : undefined} onClick={() => setSub(detailZone, s, n)}>{LV_TEXT[n]}</Chip>
+                    ))}
+                  </div>
+                );
+              })}
+            </Field>
+            <Field label="트러블 유형 (여러 개 선택)">
+              <div className="flex flex-wrap gap-1.5">
+                {acneTypes.map((t) => (
+                  <Chip key={t} active={(draft.types[detailZone] || []).includes(t)} onClick={() => toggleType(detailZone, t)}>{t}</Chip>
+                ))}
+              </div>
+            </Field>
+            <div className="text-xs" style={{ color: C.gray }}>세부 위치와 유형은 설정 → 피부 기록 항목에서 편집할 수 있어요.</div>
+          </div>
+        );
+      })()}
+
+      <Btn kind={dirty ? "primary" : "ghost"} className="w-full" disabled={!dirty} onClick={() => onSave(draft)}>{dirty ? "저장" : "저장됨"}</Btn>
+    </Card>
+  );
+};
+
+function SkinTab({ state, setState, day, setDay, flash, date }) {
   const skin = day.skin || {};
-  const setSkin = (p) => setDay({ skin: { ...skin, ...p } });
+  const [slot, setSlot] = useState("저녁");
+  const wash = washOf(day, slot) || { cleansers: [], zones: {} };
+  const setWashCleansers = (cleansers) => setDay({ skin: { ...skin, wash: { ...(skin.wash || {}), [slot]: { ...wash, cleansers } } } });
+  const saveWashZones = (zones) => { setDay({ skin: { ...skin, wash: { ...(skin.wash || {}), [slot]: { ...wash, zones } } } }); flash("세안 강도 저장됨"); };
+  const saveSkinResult = (result) => { setDay({ skin: { ...skin, result } }); flash("피부 상태 저장됨"); };
+  const applied = appliedOf(day, slot);
+
   const [pick, setPick] = useState(null);
   const [form, setForm] = useState({ amount: "보통", method: "손", feels: [] });
-  const [detailZone, setDetailZone] = useState(null);
+  const [editId, setEditId] = useState(null); // 수정 중인 기록 id
+  const [presetReview, setPresetReview] = useState(null); // { preset, checked: Set }
 
   const cleansers = state.products.filter((p) => p.type === "cleanser");
   const cosmetics = state.products.filter((p) => p.type === "cosmetic");
+  // 기기·시술(듀얼소닉 등)은 늘 화장품과 같이 쓰니까 같은 목록에서 고른다
+  const devices = state.cycles.filter((c) => c.part === "피부");
+  const pickable = [...cosmetics.map((p) => ({ id: p.id, label: `${p.brand ? p.brand + " " : ""}${p.name}`, warn: p.verdict === "안맞음", icon: "💧" })),
+    ...devices.map((c) => ({ id: c.id, label: c.name, warn: false, icon: c.icon || "⚡️", isDevice: true }))];
 
-  const cycleWash = (z) => {
-    const zones = { ...(skin.wash?.zones || {}) };
-    zones[z] = WASH_LV[(WASH_LV.indexOf(zones[z]) + 1) % WASH_LV.length];
-    setSkin({ wash: { ...(skin.wash || {}), zones } });
+  const startNewApply = (productId) => { setEditId(null); setPick(productId); setForm({ amount: "보통", method: "손", feels: [] }); };
+  const startEditApply = (a) => { setPick(a.productId); setEditId(a.id); setForm({ amount: a.amount, method: a.method, feels: a.feels || [] }); };
+  const saveApply = () => {
+    const all = skin.applied || [];
+    const isDevice = devices.some((c) => c.id === pick);
+    if (editId) {
+      setDay({ skin: { ...skin, applied: all.map((a) => a.id === editId ? { ...a, ...form } : a) } });
+      flash("수정됐어요");
+    } else {
+      setDay({ skin: { ...skin, applied: all.concat([{ id: uid(), productId: pick, slot, ...form, t: nowHM() }]) } });
+      if (isDevice) setState((s) => ({ ...s, cycles: s.cycles.map((c) => c.id === pick ? { ...c, lastDone: date } : c) }));
+      flash("기록 완료");
+    }
+    setPick(null); setEditId(null); setForm({ amount: "보통", method: "손", feels: [] });
   };
-  const cycleTrouble = (z) => {
-    const r = skin.result || {};
-    const zones = { ...(r.zones || {}) };
-    zones[z] = zones[z] === undefined ? 0 : (zones[z] + 1) % 4;
-    setSkin({ result: { ...r, zones } });
-  };
-  const setSub = (zone, sub, v) => {
-    const r = skin.result || {};
-    const subs = { ...(r.subs || {}) };
-    subs[`${zone}>${sub}`] = v;
-    setSkin({ result: { ...r, subs } });
-  };
-  const toggleType = (zone, t) => {
-    const r = skin.result || {};
-    const types = { ...(r.types || {}) };
-    const cur = types[zone] || [];
-    types[zone] = cur.includes(t) ? cur.filter((x) => x !== t) : cur.concat(t);
-    setSkin({ result: { ...r, types } });
-  };
-  const addApply = () => {
-    setSkin({ applied: (skin.applied || []).concat([{ productId: pick, ...form, t: nowHM() }]) });
-    setPick(null); setForm({ amount: "보통", method: "손", feels: [] }); flash("도포 기록 완료");
-  };
-  const runPreset = (r) => {
-    const items = r.items.map((pid) => ({ productId: pid, amount: "보통", method: "손", feels: [], t: nowHM() }));
-    setSkin({ applied: (skin.applied || []).concat(items) });
-    flash(`${r.name} ${items.length}개 기록 ✨`);
+  const deleteApply = (id) => setDay({ skin: { ...skin, applied: (skin.applied || []).filter((a) => a.id !== id) } });
+
+  /* 프리셋 → 미리 체크된 목록을 보여주고, 검토 후 확정해야 실제 기록에 반영 */
+  const openPreset = (preset) => setPresetReview({ preset, checked: new Set(preset.items) });
+  const togglePresetItem = (pid) => setPresetReview((s) => {
+    const checked = new Set(s.checked);
+    checked.has(pid) ? checked.delete(pid) : checked.add(pid);
+    return { ...s, checked };
+  });
+  const confirmPreset = () => {
+    const items = [...presetReview.checked].map((pid) => ({ id: uid(), productId: pid, slot: presetReview.preset.slot, amount: "보통", method: "손", feels: [], t: nowHM() }));
+    setDay({ skin: { ...skin, applied: (skin.applied || []).concat(items) } });
+    flash(`${presetReview.preset.name} ${items.length}개 기록 ✨`);
+    setPresetReview(null);
+    setSlot(presetReview.preset.slot);
   };
 
-  const tColor = (v) => v === undefined ? C.graySoft : v === 0 ? C.greenSoft : v === 1 ? C.yellowSoft : v === 2 ? "#F7D9C4" : C.redSoft;
-  const tText = (v) => v === undefined ? "미입력" : LV_TEXT[v];
-  const vTone = (v) => v === "맞음" ? "green" : v === "안맞음" ? "red" : "yellow";
+  const nameOfLocal = (pid) => { const p = [...state.products, ...state.cycles].find((x) => x.id === pid); return p ? `${p.brand ? p.brand + " " : ""}${p.name}` : "항목"; };
 
   return (
     <div className="space-y-4">
-      <Card>
-        <SectionTitle right={<Badge tone="accent">{pctStr(pct.skin)}</Badge>}>✨ 피부 입력률</SectionTitle>
-        <Bar pct={pct.skin} />
-      </Card>
+      {/* 프리셋 검토 오버레이 — 눌렀다고 바로 기록되지 않는다 */}
+      {presetReview && (
+        <Card style={{ border: `2px solid ${C.accent}` }}>
+          <SectionTitle right={<Badge tone="accent">{presetReview.preset.slot}</Badge>}>🧴 {presetReview.preset.name} · 검토</SectionTitle>
+          <div className="text-xs mb-3" style={{ color: C.sub }}>기록할 항목을 확인하고 필요하면 빼세요. 확정을 눌러야 실제로 기록돼요.</div>
+          <div className="space-y-1.5 mb-3">
+            {presetReview.preset.items.map((pid) => (
+              <button key={pid} onClick={() => togglePresetItem(pid)} className="w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-left"
+                style={{ background: presetReview.checked.has(pid) ? C.accentSoft : C.graySoft, border: "none" }}>
+                <span>{presetReview.checked.has(pid) ? "☑" : "☐"}</span>
+                <span className="text-sm font-semibold" style={{ color: presetReview.checked.has(pid) ? C.accentText : C.sub }}>{nameOfLocal(pid)}</span>
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-2">
+            <Btn kind="ghost" className="flex-1" onClick={() => setPresetReview(null)}>취소</Btn>
+            <Btn className="flex-1" disabled={presetReview.checked.size === 0} onClick={confirmPreset}>확정 · {presetReview.checked.size}개 기록</Btn>
+          </div>
+        </Card>
+      )}
 
       <Card>
-        <SectionTitle>🧴 루틴 프리셋 <span className="text-xs font-normal" style={{ color: C.sub }}>· 한 번에 기록</span></SectionTitle>
+        <SectionTitle>🧴 루틴 프리셋 <span className="text-xs font-normal" style={{ color: C.sub }}>· 눌러서 검토 후 기록</span></SectionTitle>
         <div className="flex flex-wrap gap-2">
-          {state.presets.map((r) => <Btn key={r.id} kind="soft" className="px-4" onClick={() => runPreset(r)}>{r.name} ({r.items.length})</Btn>)}
+          {state.presets.map((r) => <Btn key={r.id} kind="soft" className="px-4" onClick={() => openPreset(r)}>{r.name} · {r.slot} ({r.items.length})</Btn>)}
         </div>
       </Card>
 
+      {/* 슬롯 선택 — 아침/저녁 세안·화장품을 분리해서 기록 */}
+      <div className="flex gap-2">
+        {SKIN_SLOTS.map((s) => (
+          <button key={s} onClick={() => { setSlot(s); setPick(null); setEditId(null); }} className="flex-1 py-3 rounded-2xl text-sm font-bold flex items-center justify-center gap-1.5"
+            style={{ background: slot === s ? C.accent : C.card, color: slot === s ? "#fff" : C.sub, border: "none" }}>
+            {s === "아침" ? "🌤️" : "🌙"} {s}
+            {skinSlotDone(day, s) && <span className="w-1.5 h-1.5 rounded-full" style={{ background: slot === s ? "#fff" : C.green }} />}
+          </button>
+        ))}
+      </div>
+
       <Card>
-        <SectionTitle>① 🫧 세안 기록</SectionTitle>
+        <SectionTitle>① 🫧 {slot} 세안</SectionTitle>
         <Field label="클렌징 제품 · 설정에 등록된 목록">
           <div className="flex flex-wrap gap-1.5">
             {cleansers.length === 0 && <div className="text-xs" style={{ color: C.sub }}>설정 → 내 화장품에서 클렌징을 등록해 주세요.</div>}
             {cleansers.map((p) => {
-              const on = (skin.wash?.cleansers || []).includes(p.id);
-              return <Chip key={p.id} active={on} onClick={() => {
-                const cur = skin.wash?.cleansers || [];
-                setSkin({ wash: { ...(skin.wash || {}), cleansers: on ? cur.filter((x) => x !== p.id) : cur.concat(p.id) } });
-              }}>{p.brand ? `${p.brand} ` : ""}{p.name}</Chip>;
+              const on = (wash.cleansers || []).includes(p.id);
+              return <Chip key={p.id} active={on} onClick={() => setWashCleansers(on ? (wash.cleansers || []).filter((x) => x !== p.id) : (wash.cleansers || []).concat(p.id))}>
+                {p.brand ? `${p.brand} ` : ""}{p.name}
+              </Chip>;
             })}
           </div>
         </Field>
-        <Field label="부위별 세정 강도 · 탭해서 변경">
-          <div className="grid grid-cols-4 gap-2">
-            {state.zones.map((z) => {
-              const v = skin.wash?.zones?.[z.name];
-              return (
-                <button key={z.id} onClick={() => cycleWash(z.name)} className="rounded-2xl py-3 text-center" style={{ background: v ? C.accentSoft : C.graySoft, border: "none" }}>
-                  <div className="text-sm font-bold" style={{ color: v ? C.accentText : C.sub }}>{z.name}</div>
-                  <div className="text-xs mt-0.5" style={{ color: v ? C.accentText : C.gray }}>{v || "미입력"}</div>
-                </button>
-              );
-            })}
-          </div>
-        </Field>
+        <WashStrengthCard key={`${date}-${slot}`} zones={state.zones} initial={wash.zones} onSave={saveWashZones} />
       </Card>
 
       <Card>
-        <SectionTitle>② 💧 도포 기록 <span className="text-xs font-normal" style={{ color: C.sub }}>· 발림 느낌 포함</span></SectionTitle>
+        <SectionTitle>② 💧 {slot} 화장품 <span className="text-xs font-normal" style={{ color: C.sub }}>· 기기·시술도 여기서 같이</span></SectionTitle>
         <div className="flex flex-wrap gap-1.5 mb-3">
-          {cosmetics.map((p) => (
-            <Chip key={p.id} active={pick === p.id} tone={p.verdict === "안맞음" ? "warn" : undefined} onClick={() => setPick(pick === p.id ? null : p.id)}>
-              {p.brand ? `${p.brand} ` : ""}{p.name}{p.verdict === "안맞음" ? " ⚠" : ""}
+          {pickable.map((p) => (
+            <Chip key={p.id} active={pick === p.id} tone={p.warn ? "warn" : undefined} onClick={() => pick === p.id ? (setPick(null), setEditId(null)) : startNewApply(p.id)}>
+              {p.isDevice ? `${p.icon} ` : ""}{p.label}{p.warn ? " ⚠" : ""}
             </Chip>
           ))}
         </div>
         {pick && (
           <div className="rounded-2xl p-3 mb-3" style={{ background: C.graySoft }}>
-            <Field label="도포량"><div className="flex gap-1.5">{state.amounts.map((a) => <Chip key={a} active={form.amount === a} onClick={() => setForm({ ...form, amount: a })}>{a}</Chip>)}</div></Field>
+            {editId && <div className="text-xs font-bold mb-2" style={{ color: C.accentText }}>✏️ 수정 중</div>}
+            <Field label="양"><div className="flex gap-1.5">{state.amounts.map((a) => <Chip key={a} active={form.amount === a} onClick={() => setForm({ ...form, amount: a })}>{a}</Chip>)}</div></Field>
             <Field label="방법"><div className="flex gap-1.5 flex-wrap">{state.methods.map((m) => <Chip key={m} active={form.method === m} onClick={() => setForm({ ...form, method: m })}>{m}</Chip>)}</div></Field>
-            <Field label="발랐을 때 느낌">
+            <Field label="느낌">
               <div className="flex gap-1.5 flex-wrap">
                 {state.feels.map((f) => (
                   <Chip key={f} active={form.feels.includes(f)} tone={["따가움", "화끈거림"].includes(f) ? "warn" : undefined}
@@ -500,116 +894,54 @@ function SkinTab({ state, setState, day, setDay, flash, pct }) {
                 ))}
               </div>
             </Field>
-            <Btn className="w-full" onClick={addApply}>기록하기</Btn>
+            <div className="flex gap-2">
+              {editId && <Btn kind="danger" className="px-4" onClick={() => { deleteApply(editId); setPick(null); setEditId(null); flash("삭제됨"); }}>삭제</Btn>}
+              <Btn className="flex-1" onClick={saveApply}>{editId ? "수정 저장" : "기록하기"}</Btn>
+            </div>
           </div>
         )}
-        {(skin.applied || []).map((a, i) => {
-          const p = [...state.products, ...state.cycles].find((x) => x.id === a.productId);
-          return (
-            <div key={i} className="text-sm mb-1" style={{ color: C.ink }}>
-              <b>{a.t}</b> {p?.name || "항목"} <span className="text-xs" style={{ color: C.sub }}>{a.amount} / {a.method}{(a.feels || []).length ? ` · ${a.feels.join(", ")}` : ""}</span>
-            </div>
-          );
-        })}
+        {applied.length === 0 ? <div className="text-sm" style={{ color: C.sub }}>{slot}에 아직 기록이 없어요.</div> : applied.map((a) => (
+          <button key={a.id} onClick={() => startEditApply(a)} className="w-full text-left text-sm mb-1 py-1.5 px-2 -mx-2 rounded-lg flex items-center gap-2"
+            style={{ background: editId === a.id ? C.accentSoft : "transparent", border: "none" }}>
+            <b style={{ color: C.ink }}>{a.t}</b>
+            <span className="flex-1" style={{ color: C.ink }}>{nameOfLocal(a.productId)}</span>
+            <span className="text-xs" style={{ color: C.sub }}>{a.amount} / {a.method}{(a.feels || []).length ? ` · ${a.feels.join(", ")}` : ""}</span>
+            <span className="text-xs" style={{ color: C.accentText }}>수정</span>
+          </button>
+        ))}
       </Card>
 
-      <Card>
-        <SectionTitle>③ 🔎 피부 상태</SectionTitle>
-        <div className="grid grid-cols-4 gap-2 mb-2">
-          {state.zones.map((z) => {
-            const v = skin.result?.zones?.[z.name];
-            return (
-              <div key={z.id}>
-                <button onClick={() => cycleTrouble(z.name)} className="w-full rounded-2xl py-3 text-center" style={{ background: tColor(v), border: "none" }}>
-                  <div className="text-sm font-bold" style={{ color: v >= 2 ? C.red : C.ink }}>{z.name}</div>
-                  <div className="text-xs mt-0.5" style={{ color: v >= 2 ? C.red : C.sub }}>{tText(v)}</div>
-                </button>
-                {z.detailed && (
-                  <button onClick={() => setDetailZone(detailZone === z.name ? null : z.name)} className="w-full mt-1 py-1 rounded-lg text-xs font-bold"
-                    style={{ background: detailZone === z.name ? C.accent : C.accentSoft, color: detailZone === z.name ? "#fff" : C.accentText, border: "none" }}>
-                    자세히
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {detailZone && (() => {
-          const z = state.zones.find((x) => x.name === detailZone);
-          return (
-            <div className="rounded-2xl p-3 mt-3" style={{ background: C.graySoft }}>
-              <div className="text-sm font-extrabold mb-2" style={{ color: C.ink }}>🔬 {detailZone} 세부 기록</div>
-              <Field label="세부 위치별 정도">
-                {z.subs.map((s) => {
-                  const v = skin.result?.subs?.[`${detailZone}>${s}`];
-                  return (
-                    <div key={s} className="flex items-center gap-1.5 mb-1.5 flex-wrap">
-                      <span className="text-xs font-bold w-20" style={{ color: C.ink }}>{s}</span>
-                      {[0, 1, 2, 3].map((n) => (
-                        <Chip key={n} active={v === n} tone={n >= 2 ? "warn" : undefined} onClick={() => setSub(detailZone, s, n)}>{LV_TEXT[n]}</Chip>
-                      ))}
-                    </div>
-                  );
-                })}
-              </Field>
-              <Field label="트러블 유형 (여러 개 선택)">
-                <div className="flex flex-wrap gap-1.5">
-                  {state.acneTypes.map((t) => (
-                    <Chip key={t} active={(skin.result?.types?.[detailZone] || []).includes(t)} onClick={() => toggleType(detailZone, t)}>{t}</Chip>
-                  ))}
-                </div>
-              </Field>
-              <div className="text-xs" style={{ color: C.gray }}>세부 위치와 유형은 설정 → 피부 기록 항목에서 편집할 수 있어요.</div>
-            </div>
-          );
-        })()}
-      </Card>
-
-      <Card>
-        <SectionTitle right={<button onClick={() => flash("설정 탭에서 관리할 수 있어요")} className="text-xs font-bold" style={{ background: "none", border: "none", color: C.accentText }}>설정에서 편집</button>}>
-          🧴 오늘 쓴 제품 요약
-        </SectionTitle>
-        {(skin.applied || []).length === 0 && (skin.wash?.cleansers || []).length === 0
-          ? <div className="text-sm" style={{ color: C.sub }}>아직 기록이 없어요.</div>
-          : (
-            <div className="flex flex-wrap gap-1.5">
-              {[...(skin.wash?.cleansers || []), ...new Set((skin.applied || []).map((a) => a.productId))].map((pid, i) => {
-                const p = [...state.products, ...state.cycles].find((x) => x.id === pid);
-                if (!p) return null;
-                return <Badge key={i} tone={p.verdict ? vTone(p.verdict) : "accent"}>{p.name}</Badge>;
-              })}
-            </div>
-          )}
-      </Card>
+      <SkinResultCard key={date} zones={state.zones} acneTypes={state.acneTypes} initial={skin.result} onSave={saveSkinResult} />
     </div>
   );
 }
 
 /* ═══════ 근육 + 얼굴 ═══════ */
-function MuscleTab({ state, setState, day, setDay, today, flash, pct, hkWrite, photos, addPhoto }) {
+function MuscleTab({ state, setState, day, setDay, today, flash, photos, addPhoto }) {
   const [sub, setSub] = useState("body");
   const [carePick, setCarePick] = useState(null);
   const [cmp, setCmp] = useState(null);
   const fileRef = useRef(null);
   const sessions = day.muscle || [];
   const face = day.face || {};
+  const moveById = (id) => state.moves.find((m) => m.id === id);
 
-  const feelStats = (mId, move) => {
+  const feelStats = (mId, moveId) => {
     let good = 0;
     Object.values(state.days).forEach((d) => (d.muscle || []).forEach((s) => {
-      if (s.muscleId === mId && s.move === move && s.feel === "시원함") good++;
+      if (s.muscleId === mId && s.moveId === moveId && s.feel === "시원함") good++;
     }));
     return good;
   };
-  const recordCare = (m, move, feel) => {
+  const recordCare = (m, moveId, feel) => {
     setState((s) => ({ ...s, muscles: s.muscles.map((x) => x.id === m.id ? { ...x, lastCare: today } : x) }));
-    setDay({ muscle: sessions.concat([{ muscleId: m.id, move, feel, t: nowHM() }]) });
-    setCarePick(null); hkWrite(`유연성 운동 · ${m.name}`); flash("케어 기록 완료 💪");
+    setDay({ muscle: sessions.concat([{ id: uid(), muscleId: m.id, moveId, feel, t: nowHM() }]) });
+    setCarePick(null); flash("케어 기록 완료 💪");
   };
+  const deleteCare = (id) => setDay({ muscle: sessions.filter((s) => s.id !== id) });
   const useTool = (f) => {
     setState((s) => ({ ...s, faceTools: s.faceTools.map((x) => x.id === f.id ? { ...x, lastUsed: today } : x) }));
-    setDay({ face: { ...face, tools: (face.tools || []).concat([{ toolId: f.id, t: nowHM() }]) } });
+    setDay({ face: { ...face, tools: (face.tools || []).concat([{ id: uid(), toolId: f.id, t: nowHM() }]) } });
     flash(`${f.name} 사용 기록 💖`);
   };
   const cycleMetric = (k) => {
@@ -619,7 +951,7 @@ function MuscleTab({ state, setState, day, setDay, today, flash, pct, hkWrite, p
   };
   const onPhoto = async (e) => {
     const f = e.target.files?.[0];
-    e.target.value = ""; // 같은 파일을 다시 골라도 change 가 뜨도록
+    e.target.value = "";
     if (!f) return;
     try {
       const blob = await shrink(f);
@@ -646,28 +978,44 @@ function MuscleTab({ state, setState, day, setDay, today, flash, pct, hkWrite, p
       {sub === "body" ? (
         <>
           <Card>
-            <SectionTitle right={<Badge tone="accent">{pctStr(pct.muscle)}</Badge>}>💪 바디 입력률</SectionTitle>
-            <Bar pct={pct.muscle} />
+            <SectionTitle right={<Badge tone={sessions.length ? "green" : "gray"}>{sessions.length}건</Badge>}>💪 오늘 케어 기록</SectionTitle>
+            {sessions.length === 0
+              ? <div className="text-sm" style={{ color: C.sub }}>바디 케어는 매일 하지 않아도 괜찮아요. 한 날만 기록하면 돼요.</div>
+              : sessions.map((s) => {
+                const m = state.muscles.find((x) => x.id === s.muscleId);
+                const mv = moveById(s.moveId);
+                return (
+                  <div key={s.id} className="flex items-center gap-2 text-sm mb-1.5">
+                    <span>{m?.icon || "💪"}</span>
+                    <span className="flex-1" style={{ color: C.ink }}>{m?.name || "부위"} · {mv?.name || "동작"}{s.feel ? ` → ${s.feel}` : ""}</span>
+                    <span className="text-xs" style={{ color: C.sub }}>{s.t}</span>
+                    <button onClick={() => deleteCare(s.id)} className="text-xs" style={{ background: "none", border: "none", color: C.red }}>삭제</button>
+                  </div>
+                );
+              })}
           </Card>
           <Card style={{ borderLeft: `4px solid ${C.accent}` }}>
-            <SectionTitle>⭐️ 오늘 추천</SectionTitle>
+            <SectionTitle>⭐️ 주기 도래 부위</SectionTitle>
             {overdue.length === 0 ? <div className="text-sm" style={{ color: C.sub }}>모든 부위를 주기 안에 챙겼어요 ✨</div>
               : overdue.map((m) => {
-                const best = [...m.moves].sort((a, b) => feelStats(m.id, b) - feelStats(m.id, a))[0];
+                const cands = m.moveIds.map(moveById).filter(Boolean);
+                const best = [...cands].sort((a, b) => feelStats(m.id, b.id) - feelStats(m.id, a.id))[0];
                 const g = daysSince(m.lastCare);
                 return (
                   <div key={m.id} className="text-sm mb-1.5" style={{ color: C.ink }}>
-                    {m.icon} <b>{m.name}</b> — {g === null ? "기록 없음" : `${g}일째`} → <span style={{ color: C.accentText, fontWeight: 700 }}>{best}</span>
-                    {feelStats(m.id, best) > 0 && <span className="text-xs" style={{ color: C.green }}> 👍{feelStats(m.id, best)}</span>}
+                    {m.icon} <b>{m.name}</b> — {g === null ? "기록 없음" : `${g}일째`}
+                    {best && <> → <span style={{ color: C.accentText, fontWeight: 700 }}>{best.name}</span></>}
+                    {best && feelStats(m.id, best.id) > 0 && <span className="text-xs" style={{ color: C.green }}> 👍{feelStats(m.id, best.id)}</span>}
                   </div>
                 );
               })}
           </Card>
           <Card>
-            <SectionTitle right={<span className="text-xs" style={{ color: C.sub }}>편집은 설정에서</span>}>💪 근육 마스터</SectionTitle>
+            <SectionTitle right={<span className="text-xs" style={{ color: C.sub }}>운동 등록은 설정에서</span>}>💪 근육 마스터</SectionTitle>
             {state.muscles.map((m) => {
               const gap = daysSince(m.lastCare);
               const due = gap === null || gap >= m.cycleDays;
+              const cands = m.moveIds.map(moveById).filter(Boolean);
               return (
                 <div key={m.id} className="rounded-2xl p-3 mb-2" style={{ background: C.graySoft }}>
                   <div className="flex items-center gap-2 mb-1">
@@ -678,11 +1026,12 @@ function MuscleTab({ state, setState, day, setDay, today, flash, pct, hkWrite, p
                   </div>
                   {carePick === m.id ? (
                     <div>
-                      {m.moves.map((mv) => (
-                        <div key={mv} className="flex items-center gap-1.5 mb-1.5 flex-wrap">
-                          <span className="text-sm font-bold" style={{ color: C.ink }}>{mv}</span>
-                          {["시원함", "변화없음", "더 뻐근함"].map((f) => (
-                            <Chip key={f} active tone={f === "더 뻐근함" ? "warn" : undefined} onClick={() => recordCare(m, mv, f)}>{f}</Chip>
+                      {cands.length === 0 && <div className="text-xs mb-2" style={{ color: C.sub }}>연결된 운동이 없어요. 설정 → 바디에서 운동을 매칭해 주세요.</div>}
+                      {cands.map((mv) => (
+                        <div key={mv.id} className="flex items-center gap-1.5 mb-1.5 flex-wrap">
+                          <span className="text-sm font-bold" style={{ color: C.ink }}>{mv.name}</span>
+                          {FEELS_CARE.map((f) => (
+                            <Chip key={f} active tone={f === "더 뻐근함" ? "warn" : undefined} onClick={() => recordCare(m, mv.id, f)}>{f}</Chip>
                           ))}
                         </div>
                       ))}
@@ -716,7 +1065,7 @@ function MuscleTab({ state, setState, day, setDay, today, flash, pct, hkWrite, p
           </Card>
 
           <Card>
-            <SectionTitle right={<span className="text-xs" style={{ color: C.sub }}>항목 추가는 설정에서</span>}>🪞 오늘 얼굴 상태</SectionTitle>
+            <SectionTitle right={<span className="text-xs" style={{ color: C.sub }}>항목 추가는 설정에서</span>}>🪞 얼굴 상태</SectionTitle>
             <div className="grid grid-cols-3 gap-2">
               {state.faceMetrics.map((k) => {
                 const v = face.result?.[k];
@@ -761,86 +1110,83 @@ function MuscleTab({ state, setState, day, setDay, today, flash, pct, hkWrite, p
   );
 }
 
-/* ═══════ 내장 ═══════ */
-function GutTab({ state, setState, day, setDay, flash, pct }) {
+/* ═══════ 이너 ═══════ */
+function GutTab({ state, setState, day, setDay, flash }) {
   const gut = day.gut || {};
   const setGut = (p) => setDay({ gut: { ...gut, ...p } });
+  const [slot, setSlot] = useState("점심");
   const [mealName, setMealName] = useState("");
   const [tags, setTags] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState(null);
-  const [img, setImg] = useState(null);
+  const [hits, setHits] = useState([]);
+  const [editId, setEditId] = useState(null);
   const blank = () => Object.fromEntries(state.symptoms.map((k) => [k, 0]));
   const [symp, setSymp] = useState(blank);
-  const fileRef = useRef(null);
-  const empty = { spicy: 0, oily: 0, sugar: 0, dairy: false, flour: false, caffeine: false, alcohol: false, amount: "보통" };
 
-  const pickImage = (e) => {
-    const f = e.target.files?.[0];
-    e.target.value = "";
-    if (!f) return;
-    const r = new FileReader();
-    r.onload = () => setImg({ data: r.result.split(",")[1], media: f.type || "image/jpeg" });
-    r.readAsDataURL(f);
+  /* 이름을 치는 즉시 태그를 추천한다 — 눌러야 나오는 버튼이 아니라 바로 옆에서 보여준다.
+     추천은 출발점일 뿐이고 전부 손으로 고칠 수 있다. */
+  const onNameChange = (v) => {
+    setMealName(v);
+    if (editId) return; // 수정 중엔 자동 추천으로 덮어쓰지 않는다
+    if (!v.trim()) { setTags(null); setHits([]); return; }
+    const g = guessTags(v);
+    setTags(g.tags); setHits(g.hits);
   };
-  const aiExtract = async () => {
-    // 중계 서버를 설정하지 않았으면 네트워크를 타지 않고 바로 손으로 고르게 한다.
-    if (!AI_ENDPOINT) { setTags(empty); setErr(null); return; }
-    setBusy(true); setErr(null);
-    try {
-      const content = [];
-      if (img) content.push({ type: "image", source: { type: "base64", media_type: img.media, data: img.data } });
-      content.push({ type: "text", text: `${img ? "이 사진 속 음식을 보고" : `"${mealName}"에 대해`} 아래 JSON만 출력해. 백틱·설명 금지.\n{"name":"음식 이름(한국어)","spicy":0~3,"oily":0~3,"sugar":0~3,"dairy":bool,"flour":bool,"caffeine":bool,"alcohol":bool,"amount":"적게|보통|많이"}` });
-      const res = await fetch(AI_ENDPOINT, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "claude-sonnet-4-6", max_tokens: 1000, messages: [{ role: "user", content }] }),
-      });
-      const data = await res.json();
-      const text = (data.content || []).filter((x) => x.type === "text").map((x) => x.text).join("");
-      const p = JSON.parse(text.replace(/```json|```/g, "").trim());
-      setMealName(p.name || mealName);
-      setTags({ spicy: p.spicy ?? 0, oily: p.oily ?? 0, sugar: p.sugar ?? 0, dairy: !!p.dairy, flour: !!p.flour, caffeine: !!p.caffeine, alcohol: !!p.alcohol, amount: p.amount || "보통" });
-    } catch { setErr("AI 태그 추출에 실패했어요. 아래에서 직접 골라도 돼요."); setTags(empty); }
-    setBusy(false);
+  const startEdit = (m) => { setEditId(m.id); setMealName(m.name); setTags({ ...m.tags }); setHits([]); setSlot(m.slot); };
+  const cancelEdit = () => { setEditId(null); setMealName(""); setTags(null); setHits([]); };
+
+  const saveMeal = () => {
+    if (!mealName.trim()) return;
+    const meal = { id: editId || uid(), t: editId ? gut.meals.find((m) => m.id === editId).t : nowHM(), slot, name: mealName.trim(), tags: tags || EMPTY_TAGS };
+    if (editId) {
+      setGut({ meals: gut.meals.map((m) => m.id === editId ? meal : m) });
+      flash("수정됐어요");
+    } else {
+      setGut({ meals: (gut.meals || []).concat([meal]) });
+      flash(`${slot} 식사 기록 완료 🍽️`);
+    }
+    cancelEdit();
   };
-  const saveMeal = (also) => {
-    if (!tags) return;
-    const meal = { t: nowHM(), name: mealName || "이름 없는 식사", tags };
-    setGut({ meals: (gut.meals || []).concat([meal]) });
-    if (also) setState((s) => ({ ...s, savedMeals: s.savedMeals.concat([{ id: uid(), name: meal.name, tags }]) }));
-    setMealName(""); setTags(null); setImg(null); flash("식사 기록 완료 🍽️");
+  const deleteMeal = (id) => { setGut({ meals: gut.meals.filter((m) => m.id !== id) }); if (editId === id) cancelEdit(); };
+  const saveAsMenu = () => {
+    if (!mealName.trim() || !tags) return;
+    setState((s) => ({ ...s, savedMeals: s.savedMeals.concat([{ id: uid(), name: mealName.trim(), tags }]) }));
+    flash("메뉴 저장됨");
   };
+
+  const list = mealsOf(day, slot);
 
   return (
     <div className="space-y-4">
       <Card>
-        <SectionTitle right={<Badge tone="accent">{pctStr(pct.gut)}</Badge>}>🍽️ 이너 입력률</SectionTitle>
-        <Bar pct={pct.gut} />
-        <div className="text-xs mt-2" style={{ color: C.sub }}>식사 {(gut.meals || []).length}/{state.settings.mealGoal}회 · 속 상태 {(gut.results || []).length}회</div>
-      </Card>
+        <SectionTitle>🍽️ 식사 기록 <span className="text-xs font-normal" style={{ color: C.sub }}>· 이름을 넣으면 태그를 자동으로 추천해요</span></SectionTitle>
 
-      <Card>
-        <SectionTitle>🍽️ 식사 기록 {AI_ENDPOINT && <span className="text-xs font-normal" style={{ color: C.sub }}>· 사진 → AI 태그</span>}</SectionTitle>
-        {state.savedMeals.length > 0 && (
+        <Field label="끼니">
+          <div className="flex gap-1.5 flex-wrap">
+            {MEAL_SLOTS.map((s) => (
+              <Chip key={s} active={slot === s} onClick={() => { setSlot(s); if (!editId) { setMealName(""); setTags(null); setHits([]); } }}>
+                {s}{mealsOf(day, s).length > 0 ? ` (${mealsOf(day, s).length})` : ""}
+              </Chip>
+            ))}
+          </div>
+        </Field>
+
+        {state.savedMeals.length > 0 && !editId && (
           <Field label="자주 먹는 메뉴">
             <div className="flex flex-wrap gap-1.5">
-              {state.savedMeals.map((m) => <Chip key={m.id} active onClick={() => { setMealName(m.name); setTags({ ...m.tags }); }}>{m.name}</Chip>)}
+              {state.savedMeals.map((m) => <Chip key={m.id} active onClick={() => { setMealName(m.name); setTags({ ...m.tags }); setHits([]); }}>{m.name}</Chip>)}
             </div>
           </Field>
         )}
-        {AI_ENDPOINT && (
-          <>
-            <Btn kind="soft" className="w-full mb-2" onClick={() => fileRef.current?.click()}>{img ? "📷 사진 첨부됨" : "📷 사진 찍기 / 올리기"}</Btn>
-            <input ref={fileRef} type="file" accept="image/*" onChange={pickImage} style={{ display: "none" }} />
-          </>
-        )}
-        <Input value={mealName} onChange={(e) => setMealName(e.target.value)} placeholder="음식 이름 입력" className="w-full mb-2" />
-        <Btn className="w-full" onClick={aiExtract} disabled={busy || (!mealName.trim() && !(AI_ENDPOINT && img))}>
-          {busy ? "AI가 분석 중…" : AI_ENDPOINT ? "AI로 태그 추출" : "태그 고르기"}
-        </Btn>
-        {err && <div className="text-xs mt-2" style={{ color: C.red }}>{err}</div>}
+
+        <Input value={mealName} onChange={(e) => onNameChange(e.target.value)} placeholder="음식 이름 (예: 삼겹살, 샐러드…)" className="w-full mb-2" />
+
         {tags && (
-          <div className="mt-3 rounded-2xl p-3" style={{ background: C.graySoft }}>
+          <div className="mt-1 rounded-2xl p-3" style={{ background: C.graySoft }}>
+            {hits.length > 0 && (
+              <div className="text-xs mb-2 flex items-center gap-1.5 flex-wrap" style={{ color: C.accentText }}>
+                <span>🤖 "{hits.join(", ")}" 보고 추천함 · 필요하면 아래에서 고쳐 주세요</span>
+              </div>
+            )}
             <div className="text-xs font-semibold mb-2" style={{ color: C.sub }}>태그 확인 · 틀린 건 탭해서 수정</div>
             {TAG_LEVELS.map(([k, l]) => (
               <div key={k} className="flex items-center gap-1.5 mb-1.5 flex-wrap">
@@ -856,11 +1202,28 @@ function GutTab({ state, setState, day, setDay, flash, pct }) {
               {["적게", "보통", "많이"].map((v) => <Chip key={v} active={tags.amount === v} onClick={() => setTags({ ...tags, amount: v })}>{v}</Chip>)}
             </div>
             <div className="flex gap-2">
-              <Btn className="flex-1" onClick={() => saveMeal(false)}>기록하기</Btn>
-              <Btn kind="ghost" className="flex-1" onClick={() => saveMeal(true)}>기록 + 메뉴 저장</Btn>
+              {editId && <Btn kind="danger" className="px-4" onClick={() => deleteMeal(editId)}>삭제</Btn>}
+              <Btn kind="ghost" className="flex-1" onClick={saveAsMenu}>메뉴로 저장</Btn>
+              <Btn className="flex-1" onClick={saveMeal}>{editId ? "수정 저장" : "기록하기"}</Btn>
             </div>
+            {editId && <button onClick={cancelEdit} className="w-full text-xs mt-2" style={{ background: "none", border: "none", color: C.sub }}>수정 취소</button>}
           </div>
         )}
+
+        {AI_ENDPOINT && <div className="text-xs mt-2" style={{ color: C.gray }}>중계 서버가 연결돼 있어요 · 더 정확한 판단이 필요하면 사진도 첨부해 보세요.</div>}
+      </Card>
+
+      <Card>
+        <SectionTitle right={<Badge tone={list.length ? "green" : "gray"}>{list.length}건</Badge>}>{slot} 기록</SectionTitle>
+        {list.length === 0 ? <div className="text-sm" style={{ color: C.sub }}>아직 기록이 없어요.</div>
+          : list.map((m) => (
+            <button key={m.id} onClick={() => startEdit(m)} className="w-full text-left flex items-center gap-2 py-1.5 px-2 -mx-2 rounded-lg mb-1"
+              style={{ background: editId === m.id ? C.accentSoft : "transparent", border: "none" }}>
+              <b className="text-sm" style={{ color: C.ink }}>{m.t}</b>
+              <span className="flex-1 text-sm" style={{ color: C.ink }}>{m.name}</span>
+              <span className="text-xs" style={{ color: C.accentText }}>수정</span>
+            </button>
+          ))}
       </Card>
 
       <Card>
@@ -872,27 +1235,82 @@ function GutTab({ state, setState, day, setDay, flash, pct }) {
           </div>
         ))}
         <Btn className="w-full mt-1" onClick={() => {
-          setGut({ results: (gut.results || []).concat([{ t: nowHM(), symptoms: symp }]) });
+          setGut({ results: (gut.results || []).concat([{ id: uid(), t: nowHM(), symptoms: symp }]) });
           setSymp(blank()); flash("속 상태 기록 완료");
         }}>지금 상태 기록</Btn>
+        {(gut.results || []).length > 0 && (
+          <div className="mt-3 pt-3" style={{ borderTop: `1px solid ${C.line}` }}>
+            {gut.results.map((r) => (
+              <div key={r.id} className="flex items-center gap-2 text-xs mb-1">
+                <b style={{ color: C.ink }}>{r.t}</b>
+                <span style={{ color: C.sub }}>{Object.entries(r.symptoms).filter(([, v]) => v > 0).map(([k, v]) => `${k} ${LV_TEXT[v]}`).join(", ") || "특이사항 없음"}</span>
+                <button onClick={() => setGut({ results: gut.results.filter((x) => x.id !== r.id) })} className="ml-auto" style={{ background: "none", border: "none", color: C.red }}>삭제</button>
+              </div>
+            ))}
+          </div>
+        )}
       </Card>
     </div>
   );
 }
 
+/* 항목 하나의 사용 이력을 달력으로 — 이번 달 칸에 쓴 날만 점을 찍는다 */
+const MiniCalendar = ({ usedDates }) => {
+  const [monthOffset, setMonthOffset] = useState(0);
+  const base = new Date();
+  base.setDate(1);
+  base.setMonth(base.getMonth() + monthOffset);
+  const year = base.getFullYear(), month = base.getMonth();
+  const firstDow = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const cells = [];
+  for (let i = 0; i < firstDow; i++) cells.push(null);
+  for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+  const keyOf = (d) => `${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  const usedCount = [...usedDates].filter((k) => k.startsWith(`${year}-${String(month + 1).padStart(2, "0")}`)).length;
+
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-2">
+        <button onClick={() => setMonthOffset((m) => m - 1)} className="w-8 h-8 rounded-lg text-sm font-extrabold" style={{ background: C.graySoft, color: C.accentText, border: "none" }}>‹</button>
+        <div className="text-sm font-bold" style={{ color: C.ink }}>{year}년 {month + 1}월 <span className="text-xs font-normal" style={{ color: C.sub }}>· {usedCount}일 사용</span></div>
+        <button onClick={() => setMonthOffset((m) => Math.min(0, m + 1))} disabled={monthOffset === 0} className="w-8 h-8 rounded-lg text-sm font-extrabold" style={{ background: C.graySoft, color: C.accentText, border: "none", opacity: monthOffset === 0 ? 0.35 : 1 }}>›</button>
+      </div>
+      <div className="grid grid-cols-7 gap-1 text-center mb-1">
+        {WEEK.map((w) => <div key={w} className="text-xs font-bold" style={{ color: C.gray }}>{w}</div>)}
+      </div>
+      <div className="grid grid-cols-7 gap-1">
+        {cells.map((d, i) => {
+          if (d === null) return <div key={i} />;
+          const used = usedDates.has(keyOf(d));
+          const isToday = keyOf(d) === dkey();
+          return (
+            <div key={i} className="aspect-square rounded-lg flex items-center justify-center text-xs font-semibold"
+              style={{ background: used ? C.accentSoft : "transparent", color: used ? C.accentText : C.sub, border: isToday ? `1.5px solid ${C.accent}` : "none" }}>
+              {d}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
 /* ═══════ 리포트 ═══════ */
-function ReportTab({ state, setState, today, pct, dailyReport, rangeReport, hypoStats, causeLabel, tierOf, tierMsg, phaseStats, setTab, autoFindings, uid }) {
+function ReportTab({ state, setState, today, dailyReport, rangeReport, hypoStats, causeLabel, tierOf, tierMsg, phaseStats, setTab, autoFindings, uid, itemOptions, itemUsageDates }) {
   const [seg, setSeg] = useState("day");
+  const [itemId, setItemId] = useState("");
   const SEGS = [["day", "일간"], ["week", "주간"], ["month", "월간"], ["analysis", "분석"]];
   const r = dailyReport;
   const w = rangeReport(7), mo = rangeReport(30);
+  const usedDates = itemId ? itemUsageDates(itemId) : null;
 
   const Range = ({ d, label }) => (
     <>
       <Card>
         <SectionTitle right={<Badge tone="accent">{d.days}일</Badge>}>📊 {label} 요약</SectionTitle>
         <div className="grid grid-cols-2 gap-3">
-          {[["평균 입력률", pctStr(d.avgFill)], ["주기 준수율", pctStr(d.cycleKeep)],
+          {[["기록한 날", `${d.recordedDays} / ${d.days}일`], ["주기 준수율", pctStr(d.cycleKeep)],
             ["트러블", `${d.troubleDays} / ${d.skinLogged}일`], ["속 불편", `${d.gutDays} / ${d.gutLogged}일`]].map(([l, v]) => (
             <div key={l} className="rounded-2xl p-3" style={{ background: C.graySoft }}>
               <div className="text-xs mb-1" style={{ color: C.sub }}>{l}</div>
@@ -942,17 +1360,29 @@ function ReportTab({ state, setState, today, pct, dailyReport, rangeReport, hypo
       {seg === "day" && (
         <>
           <Card style={{ borderLeft: `4px solid ${C.accent}` }}>
-            <SectionTitle right={<Badge tone="accent">{pctStr(pct.total)}</Badge>}>📋 {today} 리포트</SectionTitle>
+            <SectionTitle>📋 {today} 리포트</SectionTitle>
             <div className="text-sm" style={{ color: C.ink }}>{r.headline}</div>
           </Card>
 
+          {r.mealSummary && (
+            <Card style={{ borderLeft: `4px solid ${C.green}` }}>
+              <SectionTitle>🍽️ 식사 요약</SectionTitle>
+              <div className="text-sm font-bold" style={{ color: C.ink }}>{r.mealSummary}</div>
+            </Card>
+          )}
+
           <Card>
-            <SectionTitle>✅ 오늘 한 케어</SectionTitle>
-            {r.cares.length === 0 ? <div className="text-sm" style={{ color: C.sub }}>아직 기록된 케어가 없어요.</div>
-              : r.cares.map((c, i) => (
-                <div key={i} className="flex items-center gap-2 text-sm mb-1.5">
-                  <span>{c.icon}</span><span className="flex-1" style={{ color: C.ink }}>{c.text}</span>
-                  <span className="text-xs" style={{ color: C.sub }}>{c.t}</span>
+            <SectionTitle right={<Badge tone={r.careCount ? "green" : "gray"}>{r.careCount}건</Badge>}>✅ 오늘 한 케어</SectionTitle>
+            {r.careGroups.length === 0 ? <div className="text-sm" style={{ color: C.sub }}>아직 기록된 케어가 없어요.</div>
+              : r.careGroups.map((g) => (
+                <div key={g.key} className="mb-3 last:mb-0">
+                  <div className="text-xs font-bold mb-1.5" style={{ color: C.sub }}>{g.label}</div>
+                  {g.items.map((c, i) => (
+                    <div key={i} className="flex items-center gap-2 text-sm mb-1.5">
+                      <span>{c.icon}</span><span className="flex-1" style={{ color: C.ink }}>{c.text}</span>
+                      <span className="text-xs" style={{ color: C.sub }}>{c.t}</span>
+                    </div>
+                  ))}
                 </div>
               ))}
           </Card>
@@ -1039,6 +1469,16 @@ function ReportTab({ state, setState, today, pct, dailyReport, rangeReport, hypo
           </Card>
 
           <Card>
+            <SectionTitle right={usedDates ? <Badge tone="accent">{usedDates.size}일 사용</Badge> : null}>🗓️ 항목별 사용 달력</SectionTitle>
+            <select value={itemId} onChange={(e) => setItemId(e.target.value)} className="w-full px-3 py-2.5 rounded-xl text-sm mb-3"
+              style={{ background: C.graySoft, border: "none", color: C.ink, outline: "none" }}>
+              <option value="">항목을 골라주세요</option>
+              {itemOptions.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+            </select>
+            {itemId ? <MiniCalendar usedDates={usedDates} /> : <div className="text-sm" style={{ color: C.sub }}>화장품·클렌징·괄사·시술 중 하나를 고르면 달력에 쓴 날이 표시돼요.</div>}
+          </Card>
+
+          <Card>
             <SectionTitle>🌸 생리주기 위상별 트러블</SectionTitle>
             {!state.cycleInfo.lastPeriodStart ? (
               <>
@@ -1102,16 +1542,17 @@ function ReportTab({ state, setState, today, pct, dailyReport, rangeReport, hypo
 }
 
 /* ═══════ 설정 ═══════ */
-function SettingsTab({ state, setState, causeOptions, flash, productInfo, testInfo, testingOther, startTest, exportJSON, exportCSV, today, resetAll }) {
-  const [open, setOpen] = useState("");
+function SettingsTab({ state, setState, causeOptions, flash, productInfo, testInfo, testingOther, startTest, exportJSON, exportCSV, resetAll }) {
+  const [openId, setOpenId] = useState("");
   const [row, setRow] = useState("");
   const [sortKey, setSortKey] = useState("");
   const [nc, setNc] = useState({ name: "", part: "피부", cycleDays: 7, lead: 1 });
-  const [nm, setNm] = useState({ name: "", cycleDays: 3, moves: "" });
+  const [nm, setNm] = useState({ name: "", cycleDays: 3 });
   const [nf, setNf] = useState({ name: "", target: "", cycleDays: 2, lead: 1 });
   const [nz, setNz] = useState("");
   const [nsub, setNsub] = useState("");
   const [na, setNa] = useState("");
+  const [nMove, setNMove] = useState("");
   const [np, setNp] = useState({ type: "cosmetic", brand: "", name: "", ing: "" });
   const [ingResult, setIngResult] = useState(null);
   const [hyp, setHyp] = useState({ cause: "", effect: "피부 트러블", lag: state.settings.defaultLag });
@@ -1132,66 +1573,6 @@ function SettingsTab({ state, setState, causeOptions, flash, productInfo, testIn
     onUp: () => move(key, id, -1),
     onDown: () => move(key, id, 1),
   });
-  const SortBar = ({ k, label }) => sortKey === k ? (
-    <div className="flex items-center gap-2 mb-2 p-2.5 rounded-2xl" style={{ background: C.accentSoft }}>
-      <span className="text-xs font-bold flex-1" style={{ color: C.accentText }}>↕️ {label} 순서 변경 중</span>
-      <button onClick={() => setSortKey("")} className="px-3 py-1.5 rounded-xl text-xs font-bold" style={{ background: C.accent, color: "#fff", border: "none" }}>완료</button>
-    </div>
-  ) : <div className="text-xs mb-2" style={{ color: C.gray }}>길게 누르면 순서를 바꿀 수 있어요</div>;
-
-  const Acc = ({ id, title, desc, children }) => (
-    <Card style={{ padding: 0, overflow: "hidden" }}>
-      <button onClick={() => { setOpen(open === id ? "" : id); setRow(""); setSortKey(""); }} className="w-full text-left p-5" style={{ background: "none", border: "none" }}>
-        <div className="flex items-center justify-between">
-          <div>
-            <div className="text-base font-bold" style={{ color: C.ink }}>{title}</div>
-            <div className="text-xs mt-0.5" style={{ color: C.sub }}>{desc}</div>
-          </div>
-          <Chevron open={open === id} />
-        </div>
-      </button>
-      {open === id && <div className="px-5 pb-5">{children}</div>}
-    </Card>
-  );
-  const IconPick = (cur, onPick) => (
-    <div className="flex flex-wrap gap-1 mb-2">
-      {ICONS.map((ic) => (
-        <button key={ic} onClick={() => onPick(ic)} className="w-8 h-8 rounded-lg text-base"
-          style={{ background: cur === ic ? C.accentSoft : C.card, border: "none" }}>{ic}</button>
-      ))}
-    </div>
-  );
-  /* 단순 문자열 목록 편집기 */
-  const TagEditor = ({ listKey, placeholder, tone }) => {
-    const [v, setV] = useState("");
-    const list = state[listKey] || [];
-    const mv = (i, d) => setState((s) => {
-      const a = [...s[listKey]]; const j = i + d;
-      if (j < 0 || j >= a.length) return s;
-      [a[i], a[j]] = [a[j], a[i]]; return { ...s, [listKey]: a };
-    });
-    return (
-      <>
-        <div className="space-y-1.5 mb-2">
-          {list.map((t, i) => (
-            <div key={t + i} className="flex items-center gap-1.5">
-              <span className="flex-1 text-sm font-semibold px-3 py-2 rounded-xl"
-                style={{ background: tone === "pink" ? C.pinkSoft : C.accentSoft, color: tone === "pink" ? C.pink : C.accentText }}>{t}</span>
-              <button onClick={() => mv(i, -1)} className="w-8 h-8 rounded-lg text-xs font-extrabold" style={{ background: C.card, color: C.accentText, border: "none" }}>↑</button>
-              <button onClick={() => mv(i, 1)} className="w-8 h-8 rounded-lg text-xs font-extrabold" style={{ background: C.card, color: C.accentText, border: "none" }}>↓</button>
-              <button onClick={() => setState((s) => ({ ...s, [listKey]: s[listKey].filter((_, j) => j !== i) }))}
-                className="w-8 h-8 rounded-lg text-xs font-extrabold" style={{ background: C.redSoft, color: C.red, border: "none" }}>✕</button>
-            </div>
-          ))}
-          {list.length === 0 && <div className="text-xs" style={{ color: C.sub }}>항목이 없어요. 아래에서 추가해 주세요.</div>}
-        </div>
-        <div className="flex gap-2">
-          <Input value={v} onChange={(e) => setV(e.target.value)} placeholder={placeholder} className="flex-1" />
-          <Chip active tone={tone} onClick={() => { if (v.trim()) { setState((s) => ({ ...s, [listKey]: s[listKey].concat([v.trim()]) })); setV(""); } }}>추가</Chip>
-        </div>
-      </>
-    );
-  };
   const checkIng = () => {
     const list = np.ing.split(/[,、\n]/).map((x) => x.trim().replace(/\s/g, "")).filter(Boolean);
     const warns = [], goods = [];
@@ -1202,16 +1583,20 @@ function SettingsTab({ state, setState, causeOptions, flash, productInfo, testIn
     setIngResult({ total: list.length, warns, goods });
   };
   const vTone = (v) => v === "맞음" ? "green" : v === "안맞음" ? "red" : "yellow";
+  const toggleMoveOnMuscle = (m, moveId) => {
+    const on = m.moveIds.includes(moveId);
+    upd("muscles", m.id, { moveIds: on ? m.moveIds.filter((x) => x !== moveId) : m.moveIds.concat(moveId) });
+  };
 
   return (
     <div className="space-y-3">
       {/* 주기 항목 */}
-      <Acc id="cycles" title="⏰ 주기 항목" desc={`${state.cycles.length}개 · 탭해서 수정 · 길게 눌러 정렬`}>
+      <Acc id="cycles" openId={openId} setOpen={setOpenId} title="⏰ 주기 항목" desc={`${state.cycles.length}개 · 탭해서 수정 · 길게 눌러 정렬`}>
         <div className="flex items-center justify-between mb-3 p-3 rounded-2xl" style={{ background: C.accentSoft }}>
           <span className="text-xs font-bold" style={{ color: C.accentText }}>기본 알림 시점</span>
           <NumStep value={S.defaultLead ?? 1} min={0} unit="일 전" onChange={(v) => setS({ defaultLead: v })} />
         </div>
-        <SortBar k="cycles" label="주기 항목" />
+        <SortBar active={sortKey === "cycles"} label="주기 항목" onDone={() => setSortKey("")} />
         {state.cycles.map((c) => (
           <Row key={c.id} icon={c.icon} title={c.name} sub={`${c.part} · 주기 ${c.cycleDays}일 · ${c.lead ?? S.defaultLead}일 전 알림`}
             open={row === c.id} onToggle={() => tgl(c.id)} {...sortProps("cycles", c.id)}>
@@ -1223,7 +1608,7 @@ function SettingsTab({ state, setState, causeOptions, flash, productInfo, testIn
               <NumStep value={c.cycleDays} unit="일" onChange={(v) => upd("cycles", c.id, { cycleDays: v })} /></div>
             <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>⏰ 며칠 전부터</span>
               <NumStep value={c.lead ?? S.defaultLead ?? 1} min={0} unit="일 전" onChange={(v) => upd("cycles", c.id, { lead: v })} /></div>
-            {IconPick(c.icon, (ic) => upd("cycles", c.id, { icon: ic }))}
+            <IconPick cur={c.icon} onPick={(ic) => upd("cycles", c.id, { icon: ic })} />
             <div className="flex gap-2">
               <Btn kind="ghost" className="flex-1 py-2! text-xs" onClick={() => upd("cycles", c.id, { lastDone: null })}>기록 초기화</Btn>
               <Btn kind="danger" className="flex-1 py-2! text-xs" onClick={() => del("cycles", c.id)}>삭제</Btn>
@@ -1244,8 +1629,8 @@ function SettingsTab({ state, setState, causeOptions, flash, productInfo, testIn
       </Acc>
 
       {/* 내 화장품 */}
-      <Acc id="products" title="🧴 내 화장품" desc={`${state.products.length}개 · 클렌징/화장품 · 길게 눌러 정렬`}>
-        <SortBar k="products" label="제품" />
+      <Acc id="products" openId={openId} setOpen={setOpenId} title="🧴 내 화장품" desc={`${state.products.length}개 · 클렌징/화장품 · 길게 눌러 정렬`}>
+        <SortBar active={sortKey === "products"} label="제품" onDone={() => setSortKey("")} />
         {state.products.map((p) => (
           <Row key={p.id} icon={p.type === "cleanser" ? "🫧" : "💧"} title={`${p.brand ? p.brand + " · " : ""}${p.name}`}
             sub={`${p.stage || "일상"} · ${p.ing ? `전성분 ${p.ing.split(",").length}개` : "전성분 미등록"}`}
@@ -1347,18 +1732,15 @@ function SettingsTab({ state, setState, causeOptions, flash, productInfo, testIn
       </Acc>
 
       {/* 피부 기록 항목 */}
-      <Acc id="skin" title="✨ 피부 기록 항목" desc="부위 · 세부 위치 · 트러블 유형 · 도포량/방법/느낌">
-        <SortBar k="zones" label="부위" />
+      <Acc id="skin" openId={openId} setOpen={setOpenId} title="✨ 피부 기록 항목" desc="부위 · 세부 위치 · 트러블 유형 · 양/방법/느낌">
+        <SortBar active={sortKey === "zones"} label="부위" onDone={() => setSortKey("")} />
         {state.zones.map((z) => (
           <Row key={z.id} icon={z.detailed ? "🔬" : "•"} title={z.name} sub={z.detailed ? `세부 ${z.subs.length}곳` : "기본 기록"}
             open={row === z.id} onToggle={() => tgl(z.id)} {...sortProps("zones", z.id)}>
             <Input value={z.name} onChange={(e) => upd("zones", z.id, { name: e.target.value })} className="w-full mb-2" placeholder="부위 이름" />
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs" style={{ color: C.sub }}>세부 기록 사용</span>
-              <button onClick={() => upd("zones", z.id, { detailed: !z.detailed })} className="w-12 h-7 rounded-full relative"
-                style={{ background: z.detailed ? C.accent : C.card, border: `1px solid ${C.line}` }}>
-                <span className="absolute top-1 w-5 h-5 rounded-full" style={{ background: z.detailed ? "#fff" : C.gray, left: z.detailed ? 26 : 4 }} />
-              </button>
+              <Toggle on={z.detailed} onClick={() => upd("zones", z.id, { detailed: !z.detailed })} />
             </div>
             {z.detailed && (
               <>
@@ -1393,22 +1775,22 @@ function SettingsTab({ state, setState, causeOptions, flash, productInfo, testIn
           }}>추가하기</Btn>
         </Row>
         <Row icon="🩹" title="트러블 유형" sub={state.acneTypes.join(", ")} open={row === "types"} onToggle={() => tgl("types")}>
-          <TagEditor listKey="acneTypes" placeholder="예: 좁쌀" />
+          <TagEditor list={state.acneTypes} onChange={(v) => setState((s) => ({ ...s, acneTypes: v }))} placeholder="예: 좁쌀" />
         </Row>
-        <Row icon="💧" title="도포량 단계" sub={state.amounts.join(", ")} open={row === "amt"} onToggle={() => tgl("amt")}>
-          <TagEditor listKey="amounts" placeholder="예: 아주 조금" />
+        <Row icon="💧" title="화장품 사용량 단계" sub={state.amounts.join(", ")} open={row === "amt"} onToggle={() => tgl("amt")}>
+          <TagEditor list={state.amounts} onChange={(v) => setState((s) => ({ ...s, amounts: v }))} placeholder="예: 아주 조금" />
         </Row>
-        <Row icon="🖐️" title="도포 방법" sub={state.methods.join(", ")} open={row === "mth"} onToggle={() => tgl("mth")}>
-          <TagEditor listKey="methods" placeholder="예: 스패츄라" />
+        <Row icon="🖐️" title="화장품 바르는 방법" sub={state.methods.join(", ")} open={row === "mth"} onToggle={() => tgl("mth")}>
+          <TagEditor list={state.methods} onChange={(v) => setState((s) => ({ ...s, methods: v }))} placeholder="예: 스패츄라" />
         </Row>
         <Row icon="🫧" title="발림 느낌 태그" sub={state.feels.join(", ")} open={row === "feel"} onToggle={() => tgl("feel")}>
-          <TagEditor listKey="feels" placeholder="예: 밀림" />
+          <TagEditor list={state.feels} onChange={(v) => setState((s) => ({ ...s, feels: v }))} placeholder="예: 밀림" />
         </Row>
       </Acc>
 
       {/* 괄사 */}
-      <Acc id="face" title="💖 괄사 · 얼굴 라인" desc={`도구 ${state.faceTools.length}개 · 상태 항목 ${state.faceMetrics.length}개`}>
-        <SortBar k="faceTools" label="괄사 도구" />
+      <Acc id="face" openId={openId} setOpen={setOpenId} title="💖 괄사 · 얼굴 라인" desc={`도구 ${state.faceTools.length}개 · 상태 항목 ${state.faceMetrics.length}개`}>
+        <SortBar active={sortKey === "faceTools"} label="괄사 도구" onDone={() => setSortKey("")} />
         {state.faceTools.map((f) => (
           <Row key={f.id} icon={f.icon} title={f.name} sub={`${f.target} · 주기 ${f.cycleDays}일`}
             open={row === f.id} onToggle={() => tgl(f.id)} {...sortProps("faceTools", f.id)}>
@@ -1418,7 +1800,7 @@ function SettingsTab({ state, setState, causeOptions, flash, productInfo, testIn
               <NumStep value={f.cycleDays} unit="일" onChange={(v) => upd("faceTools", f.id, { cycleDays: v })} /></div>
             <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>⏰ 며칠 전부터</span>
               <NumStep value={f.lead ?? S.defaultLead ?? 1} min={0} unit="일 전" onChange={(v) => upd("faceTools", f.id, { lead: v })} /></div>
-            {IconPick(f.icon, (ic) => upd("faceTools", f.id, { icon: ic }))}
+            <IconPick cur={f.icon} onPick={(ic) => upd("faceTools", f.id, { icon: ic })} />
             <Btn kind="danger" className="w-full py-2! text-xs" onClick={() => del("faceTools", f.id)}>삭제</Btn>
           </Row>
         ))}
@@ -1433,57 +1815,86 @@ function SettingsTab({ state, setState, causeOptions, flash, productInfo, testIn
           }}>추가하기</Btn>
         </Row>
         <Row icon="🪞" title="얼굴 상태 항목" sub={state.faceMetrics.join(", ")} open={row === "fm"} onToggle={() => tgl("fm")}>
-          <TagEditor listKey="faceMetrics" placeholder="예: 눈 밑 부기" tone="pink" />
+          <TagEditor list={state.faceMetrics} onChange={(v) => setState((s) => ({ ...s, faceMetrics: v }))} placeholder="예: 눈 밑 부기" tone="pink" />
         </Row>
       </Acc>
 
       {/* 바디 */}
-      <Acc id="muscle" title="💪 바디 · 근육 부위" desc={`${state.muscles.length}개 · 길게 눌러 정렬`}>
-        <SortBar k="muscles" label="근육 부위" />
+      <Acc id="muscle" openId={openId} setOpen={setOpenId} title="💪 바디 · 근육 · 운동" desc={`부위 ${state.muscles.length}개 · 운동 ${state.moves.length}개 · 길게 눌러 정렬`}>
+        <SortBar active={sortKey === "muscles"} label="근육 부위" onDone={() => setSortKey("")} />
         {state.muscles.map((m) => (
-          <Row key={m.id} icon={m.icon} title={m.name} sub={`${m.status} · 주기 ${m.cycleDays}일 · ${m.moves.length}개 동작`}
+          <Row key={m.id} icon={m.icon} title={m.name} sub={`${m.status} · 주기 ${m.cycleDays}일 · 운동 ${m.moveIds.length}개`}
             open={row === m.id} onToggle={() => tgl(m.id)} {...sortProps("muscles", m.id)}>
             <Input value={m.name} onChange={(e) => upd("muscles", m.id, { name: e.target.value })} placeholder="부위 이름" className="w-full mb-2" />
             <div className="flex gap-1.5 mb-2">
               {["단축", "신장", "약화", "정상"].map((st) => <Chip key={st} active={m.status === st} onClick={() => upd("muscles", m.id, { status: st })}>{st}</Chip>)}
             </div>
-            <Input value={m.moves.join(", ")} onChange={(e) => upd("muscles", m.id, { moves: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })}
-              placeholder="동작 (쉼표로 구분)" className="w-full mb-2" />
             <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>주기</span>
               <NumStep value={m.cycleDays} unit="일" onChange={(v) => upd("muscles", m.id, { cycleDays: v })} /></div>
             <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>⏰ 며칠 전부터</span>
               <NumStep value={m.lead ?? S.defaultLead ?? 1} min={0} unit="일 전" onChange={(v) => upd("muscles", m.id, { lead: v })} /></div>
-            {IconPick(m.icon, (ic) => upd("muscles", m.id, { icon: ic }))}
+            <IconPick cur={m.icon} onPick={(ic) => upd("muscles", m.id, { icon: ic })} />
+            <Field label="이 부위에 연결할 운동 · 여러 개 선택 가능">
+              <div className="flex flex-wrap gap-1.5">
+                {state.moves.length === 0 && <div className="text-xs" style={{ color: C.sub }}>아래에서 운동을 먼저 등록해 주세요.</div>}
+                {state.moves.map((mv) => (
+                  <Chip key={mv.id} active={m.moveIds.includes(mv.id)} onClick={() => toggleMoveOnMuscle(m, mv.id)}>{mv.name}</Chip>
+                ))}
+              </div>
+            </Field>
             <Btn kind="danger" className="w-full py-2! text-xs" onClick={() => del("muscles", m.id)}>삭제</Btn>
           </Row>
         ))}
         <Row icon="➕" title="부위 추가" open={row === "newM"} onToggle={() => tgl("newM")}>
           <Input value={nm.name} onChange={(e) => setNm({ ...nm, name: e.target.value })} placeholder="부위 이름" className="w-full mb-2" />
-          <Input value={nm.moves} onChange={(e) => setNm({ ...nm, moves: e.target.value })} placeholder="동작 (쉼표로 구분)" className="w-full mb-2" />
           <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>주기</span><NumStep value={nm.cycleDays} unit="일" onChange={(v) => setNm({ ...nm, cycleDays: v })} /></div>
           <Btn className="w-full" onClick={() => {
             if (!nm.name.trim()) return;
-            const mv2 = nm.moves.split(",").map((x) => x.trim()).filter(Boolean);
-            setState((s) => ({ ...s, muscles: s.muscles.concat([{ id: uid(), name: nm.name.trim(), status: "정상", cycleDays: nm.cycleDays, lead: 1, icon: "💪", lastCare: null, moves: mv2.length ? mv2 : ["스트레칭"] }]) }));
-            setNm({ name: "", cycleDays: 3, moves: "" }); setRow(""); flash("추가됨 💪");
+            setState((s) => ({ ...s, muscles: s.muscles.concat([{ id: uid(), name: nm.name.trim(), status: "정상", cycleDays: nm.cycleDays, lead: 1, icon: "💪", lastCare: null, moveIds: [] }]) }));
+            setNm({ name: "", cycleDays: 3 }); setRow(""); flash("추가됨 💪 · 운동은 아래에서 연결해 주세요");
           }}>추가하기</Btn>
         </Row>
+
+        <div className="text-xs font-bold mt-4 mb-2 px-1" style={{ color: C.sub }}>🏃 운동 마스터 · 근육과 독립적으로 관리</div>
+        <div className="space-y-1.5 mb-2">
+          {state.moves.map((mv) => {
+            const usedBy = state.muscles.filter((m) => m.moveIds.includes(mv.id));
+            return (
+              <div key={mv.id} className="flex items-center gap-1.5">
+                <span className="flex-1 text-sm font-semibold px-3 py-2 rounded-xl" style={{ background: C.accentSoft, color: C.accentText }}>
+                  {mv.name}{usedBy.length > 0 && <span className="text-xs font-normal" style={{ color: C.sub }}> · {usedBy.map((m) => m.name).join(", ")}</span>}
+                </span>
+                <button onClick={() => {
+                  setState((s) => ({ ...s, moves: s.moves.filter((x) => x.id !== mv.id), muscles: s.muscles.map((m) => ({ ...m, moveIds: m.moveIds.filter((x) => x !== mv.id) })) }));
+                }} className="w-8 h-8 rounded-lg text-xs font-extrabold" style={{ background: C.redSoft, color: C.red, border: "none" }}>✕</button>
+              </div>
+            );
+          })}
+          {state.moves.length === 0 && <div className="text-xs" style={{ color: C.sub }}>등록된 운동이 없어요.</div>}
+        </div>
+        <div className="flex gap-2">
+          <Input value={nMove} onChange={(e) => setNMove(e.target.value)} placeholder="예: 폼롤러, 스쿼트…" className="flex-1" />
+          <Chip active onClick={() => { if (nMove.trim()) { setState((s) => ({ ...s, moves: s.moves.concat([{ id: uid(), name: nMove.trim() }]) })); setNMove(""); } }}>추가</Chip>
+        </div>
       </Acc>
 
       {/* 이너 */}
-      <Acc id="inner" title="🍽️ 이너 기록 항목" desc={`속 상태 ${state.symptoms.length}개 항목`}>
+      <Acc id="inner" openId={openId} setOpen={setOpenId} title="🍽️ 이너 기록 항목" desc={`속 상태 ${state.symptoms.length}개 항목`}>
         <Row icon="🫧" title="속 상태 항목" sub={state.symptoms.join(", ")} open={row === "symp"} onToggle={() => tgl("symp")}>
-          <TagEditor listKey="symptoms" placeholder="예: 트림, 복부 팽만" />
+          <TagEditor list={state.symptoms} onChange={(v) => setState((s) => ({ ...s, symptoms: v }))} placeholder="예: 트림, 복부 팽만" />
         </Row>
       </Acc>
 
       {/* 루틴 */}
-      <Acc id="preset" title="🧴 루틴 프리셋" desc={`${state.presets.length}개 · 길게 눌러 정렬`}>
-        <SortBar k="presets" label="루틴" />
+      <Acc id="preset" openId={openId} setOpen={setOpenId} title="🧴 루틴 프리셋" desc={`${state.presets.length}개 · 길게 눌러 정렬`}>
+        <SortBar active={sortKey === "presets"} label="루틴" onDone={() => setSortKey("")} />
         {state.presets.map((r) => (
-          <Row key={r.id} icon="🧴" title={r.name} sub={`${r.items.length}개 제품`}
+          <Row key={r.id} icon="🧴" title={r.name} sub={`${r.slot} · ${r.items.length}개 제품`}
             open={row === r.id} onToggle={() => tgl(r.id)} {...sortProps("presets", r.id)}>
             <Input value={r.name} onChange={(e) => upd("presets", r.id, { name: e.target.value })} className="w-full mb-2" placeholder="루틴 이름" />
+            <Field label="어느 슬롯에 기록할지">
+              <div className="flex gap-1.5">{SKIN_SLOTS.map((s) => <Chip key={s} active={r.slot === s} onClick={() => upd("presets", r.id, { slot: s })}>{s}</Chip>)}</div>
+            </Field>
             <div className="flex flex-wrap gap-1.5 mb-2">
               {state.products.filter((p) => p.type === "cosmetic").map((p) => (
                 <Chip key={p.id} active={r.items.includes(p.id)}
@@ -1493,11 +1904,11 @@ function SettingsTab({ state, setState, causeOptions, flash, productInfo, testIn
             <Btn kind="danger" className="w-full py-2! text-xs" onClick={() => del("presets", r.id)}>삭제</Btn>
           </Row>
         ))}
-        <Btn kind="soft" className="w-full" onClick={() => setState((s) => ({ ...s, presets: s.presets.concat([{ id: uid(), name: `루틴 ${s.presets.length + 1}`, items: [] }]) }))}>루틴 추가</Btn>
+        <Btn kind="soft" className="w-full" onClick={() => setState((s) => ({ ...s, presets: s.presets.concat([{ id: uid(), name: `루틴 ${s.presets.length + 1}`, slot: "아침", items: [] }]) }))}>루틴 추가</Btn>
       </Acc>
 
       {/* 의심 목록 */}
-      <Acc id="hyp" title="🔍 의심 목록" desc={`직접 등록 ${state.hypotheses.length}개 · 자동 탐지는 리포트에서`}>
+      <Acc id="hyp" openId={openId} setOpen={setOpenId} title="🔍 의심 목록" desc={`직접 등록 ${state.hypotheses.length}개 · 자동 탐지는 리포트에서`}>
         {state.hypotheses.map((h) => (
           <Row key={h.id} icon="🔍" title={causeOptions.find((o) => o.v === h.cause)?.l || h.cause} sub={`→ ${h.effect} · ${h.lag}`} open={row === h.id} onToggle={() => tgl(h.id)}>
             <div className="flex gap-1.5 mb-2 flex-wrap">{EFFECTS.map((v) => <Chip key={v} active={h.effect === v} onClick={() => upd("hypotheses", h.id, { effect: v })}>{v}</Chip>)}</div>
@@ -1527,7 +1938,7 @@ function SettingsTab({ state, setState, causeOptions, flash, productInfo, testIn
       </Acc>
 
       {/* 기타 */}
-      <Acc id="etc" title="🌸 생리주기 · 목표값 · 성분" desc="분석 기준 설정">
+      <Acc id="etc" openId={openId} setOpen={setOpenId} title="🌸 생리주기 · 목표값 · 성분" desc="분석 기준 설정">
         <Row icon="🌸" title="생리주기" sub={state.cycleInfo.lastPeriodStart ? `시작 ${state.cycleInfo.lastPeriodStart} · ${state.cycleInfo.cycleLen}일` : "미설정"} open={row === "ci"} onToggle={() => tgl("ci")}>
           <Field label="마지막 생리 시작일">
             <input type="date" value={state.cycleInfo.lastPeriodStart || ""} onChange={(e) => setState((s) => ({ ...s, cycleInfo: { ...s.cycleInfo, lastPeriodStart: e.target.value || null } }))}
@@ -1536,8 +1947,7 @@ function SettingsTab({ state, setState, causeOptions, flash, productInfo, testIn
           <div className="flex items-center justify-between"><span className="text-sm" style={{ color: C.ink }}>평균 주기</span>
             <NumStep value={state.cycleInfo.cycleLen} unit="일" onChange={(v) => setState((s) => ({ ...s, cycleInfo: { ...s.cycleInfo, cycleLen: v } }))} /></div>
         </Row>
-        <Row icon="🎯" title="목표값" sub={`식사 ${S.mealGoal}회 · 물 ${S.waterGoal}잔`} open={row === "goal"} onToggle={() => tgl("goal")}>
-          <div className="flex items-center justify-between mb-2"><span className="text-sm" style={{ color: C.ink }}>하루 식사 기록</span><NumStep value={S.mealGoal} unit="회" onChange={(v) => setS({ mealGoal: v })} /></div>
+        <Row icon="🎯" title="목표값" sub={`물 ${S.waterGoal}잔`} open={row === "goal"} onToggle={() => tgl("goal")}>
           <div className="flex items-center justify-between"><span className="text-sm" style={{ color: C.ink }}>하루 물</span><NumStep value={S.waterGoal} unit="잔" onChange={(v) => setS({ waterGoal: v })} /></div>
         </Row>
         <Row icon="🧪" title="내 성분 프로필" sub={`주의 ${state.profile.avoid.length}개 · 도움 ${state.profile.good.length}개`} open={row === "prof"} onToggle={() => tgl("prof")}>
@@ -1583,27 +1993,31 @@ function SettingsTab({ state, setState, causeOptions, flash, productInfo, testIn
 /* ═══════ 메인 ═══════ */
 export default function BodySignal() {
   const [state, setState] = useState(null);
-  /* photos 는 { 날짜: objectURL }. 실제 이미지는 IndexedDB 에 Blob 으로 있고,
-     여기 담기는 건 화면에 붙일 임시 주소라 다 쓰면 revoke 해줘야 한다. */
   const [photos, setPhotos] = useState({});
   const urlsRef = useRef({});
   const [tab, setTab] = useState("home");
+  const [date, setDate] = useState(dkey()); // 기록 대상 날짜 — 지난 날짜도 고를 수 있다
   const [toast, setToast] = useState(null);
   const timer = useRef(null);
   const today = dkey();
+  const isToday = date === today;
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       let st = DEFAULT;
       try {
-        const r = await storage.get("bodysignal-v4");
-        if (r?.value) st = { ...DEFAULT, ...JSON.parse(r.value) };
+        const r = await storage.get("bodysignal-v5");
+        if (r?.value) st = migrate(JSON.parse(r.value));
+        else {
+          // v4(끼니 구분 이전) 백업이 있으면 이어받는다
+          const legacy = await storage.get("bodysignal-v4");
+          if (legacy?.value) st = migrate(JSON.parse(legacy.value));
+        }
       } catch { }
       if (cancelled) return;
       setState(st);
 
-      // 사진 목록은 IndexedDB 에 실제로 들어 있는 것을 기준으로 맞춘다.
       try {
         const keys = (await listPhotoKeys()).map(String).sort();
         const next = {};
@@ -1620,23 +2034,21 @@ export default function BodySignal() {
     return () => { cancelled = true; };
   }, []);
 
-  // 화면을 떠날 때 남은 objectURL 정리
   useEffect(() => () => { Object.values(urlsRef.current).forEach(URL.revokeObjectURL); }, []);
 
   useEffect(() => {
     if (!state) return;
     clearTimeout(timer.current);
     timer.current = setTimeout(async () => {
-      try { await storage.set("bodysignal-v4", JSON.stringify(state)); }
+      try { await storage.set("bodysignal-v5", JSON.stringify(state)); }
       catch { flash("저장 공간이 부족해요. 설정 → 데이터 관리에서 백업해 주세요."); }
     }, 700);
     return () => clearTimeout(timer.current);
   }, [state]);
 
   const flash = (m) => { setToast(m); setTimeout(() => setToast(null), 1600); };
-  const day = state?.days?.[today] || {};
-  const setDay = (patch) => setState((s) => ({ ...s, days: { ...s.days, [today]: { ...(s.days[today] || {}), ...patch } } }));
-  const hkWrite = (what) => setState((s) => s.healthkit.write ? { ...s, healthkit: { ...s.healthkit, log: (s.healthkit.log || []).concat([{ t: nowHM(), what }]) } } : s);
+  const day = state?.days?.[date] || {};
+  const setDay = (patch) => setState((s) => ({ ...s, days: { ...s.days, [date]: { ...(s.days[date] || {}), ...patch } } }));
 
   const addPhoto = async (d, blob) => {
     await putPhoto(d, blob);
@@ -1655,37 +2067,29 @@ export default function BodySignal() {
     setPhotos({});
     try { await clearPhotos(); } catch { }
     setState(DEFAULT);
+    setDate(dkey());
   };
 
-  const fillOf = (d) => {
-    if (!state) return 0;
-    const S = state.settings, zc = state.zones.length || 1;
-    const sk = d.skin || {};
-    const skin = (((sk.wash?.cleansers || []).length > 0 ? 1 : 0) + Object.keys(sk.wash?.zones || {}).length / zc
-      + ((sk.applied || []).length > 0 ? 1 : 0) + Object.keys(sk.result?.zones || {}).length / zc) / 4;
-    const muscle = (d.muscle || []).length > 0 ? 1 : 0;
-    const g = d.gut || {};
-    const gut = Math.min((g.meals || []).length / (S.mealGoal || 3), 1) * 0.6 + ((g.results || []).length > 0 ? 0.4 : 0);
-    const c = d.common || {};
-    const common = ((c.sleep ? 1 : 0) + (c.stress ? 1 : 0) + Math.min((c.water || 0) / (S.waterGoal || 8), 1)) / 3;
-    return (skin + muscle + gut + common) / 4;
-  };
-
-  const pct = useMemo(() => {
-    if (!state) return { skin: 0, muscle: 0, gut: 0, common: 0, total: 0 };
-    const d = state.days[today] || {}, S = state.settings, zc = state.zones.length || 1;
-    const sk = d.skin || {};
-    const skin = (((sk.wash?.cleansers || []).length > 0 ? 1 : 0) + Object.keys(sk.wash?.zones || {}).length / zc
-      + ((sk.applied || []).length > 0 ? 1 : 0) + Object.keys(sk.result?.zones || {}).length / zc) / 4;
-    const done = new Set((d.muscle || []).map((x) => x.muscleId));
-    const stillDue = state.muscles.filter((m) => { const g = daysSince(m.lastCare); return !done.has(m.id) && (g === null || g >= m.cycleDays); }).length;
-    const muscle = done.size + stillDue === 0 ? 1 : done.size / (done.size + stillDue);
-    const g = d.gut || {};
-    const gut = Math.min((g.meals || []).length / (S.mealGoal || 3), 1) * 0.6 + ((g.results || []).length > 0 ? 0.4 : 0);
-    const c = d.common || {};
-    const common = ((c.sleep ? 1 : 0) + (c.stress ? 1 : 0) + Math.min((c.water || 0) / (S.waterGoal || 8), 1)) / 3;
-    return { skin, muscle, gut, common, total: (skin + muscle + gut + common) / 4 };
-  }, [state, today]);
+  /* ── 오늘(선택한 날) 진행 현황 — 퍼센트가 아니라 슬롯별 완료 여부 ── */
+  const progress = useMemo(() => {
+    if (!state) return { skin: [], meal: [], snacks: 0, body: { done: false, n: 0, dueLeft: 0 }, skinResult: false, doneCount: 0, totalCount: 0, allDone: false };
+    const skin = SKIN_SLOTS.map((slot) => ({ slot, done: skinSlotDone(day, slot) }));
+    const meal = MEAL_MAIN.map((slot) => ({ slot, done: mealsOf(day, slot).length > 0 }));
+    const snacks = mealsOf(day, SNACK).length;
+    const bodyN = (day.muscle || []).length;
+    const dueLeft = state.muscles.filter((m) => {
+      const done = (day.muscle || []).some((s) => s.muscleId === m.id);
+      if (done) return false;
+      const g = daysSince(m.lastCare);
+      return g === null || g >= m.cycleDays;
+    }).length;
+    const skinResult = Object.keys(day.skin?.result?.zones || {}).length > 0;
+    const c = day.common || {};
+    const commonDone = (c.sleep ? 1 : 0) + (c.stress ? 1 : 0) + ((c.water || 0) >= state.settings.waterGoal ? 1 : 0);
+    const doneCount = skin.filter((s) => s.done).length + (skinResult ? 1 : 0) + meal.filter((s) => s.done).length + (bodyN > 0 ? 1 : 0) + commonDone;
+    const totalCount = SKIN_SLOTS.length + 1 + MEAL_MAIN.length + 1 + 3;
+    return { skin, meal, snacks, body: { done: bodyN > 0, n: bodyN, dueLeft }, skinResult, doneCount, totalCount, allDone: doneCount >= totalCount };
+  }, [state, day]);
 
   const board = useMemo(() => {
     if (!state) return [];
@@ -1708,42 +2112,43 @@ export default function BodySignal() {
   const doBoard = (it) => {
     if (it.kind === "cycle") {
       setState((s) => ({ ...s, cycles: s.cycles.map((c) => c.id === it.id ? { ...c, lastDone: today } : c) }));
-      if (it.part === "피부") setDay({ skin: { ...(day.skin || {}), applied: (day.skin?.applied || []).concat([{ productId: it.id, amount: "케어", method: "기기/도구", feels: [], t: nowHM() }]) } });
+      if (it.part === "피부") {
+        const sk = day.skin || {};
+        setDay({ skin: { ...sk, applied: (sk.applied || []).concat([{ id: uid(), productId: it.id, slot: "저녁", amount: "케어", method: "기기/도구", feels: [], t: nowHM() }]) } });
+      }
     } else if (it.kind === "muscle") {
       setState((s) => ({ ...s, muscles: s.muscles.map((m) => m.id === it.id ? { ...m, lastCare: today } : m) }));
-      setDay({ muscle: (day.muscle || []).concat([{ muscleId: it.id, move: "간단 케어", feel: null, t: nowHM() }]) });
-      hkWrite(`유연성 운동 · ${it.name}`);
+      setDay({ muscle: (day.muscle || []).concat([{ id: uid(), muscleId: it.id, moveId: null, move: "간단 케어", feel: null, t: nowHM() }]) });
     } else {
       setState((s) => ({ ...s, faceTools: s.faceTools.map((f) => f.id === it.id ? { ...f, lastUsed: today } : f) }));
-      setDay({ face: { ...(day.face || {}), tools: (day.face?.tools || []).concat([{ toolId: it.id, t: nowHM() }]) } });
+      setDay({ face: { ...(day.face || {}), tools: (day.face?.tools || []).concat([{ id: uid(), toolId: it.id, t: nowHM() }]) } });
     }
     flash("완료로 기록했어요 ✓");
   };
 
-  /* 분석 */
+  /* ═══════ 분석 ═══════ */
   const causePresent = (d, cause) => {
     if (!d) return false;
     const [type, key] = cause.split(":");
-    if (type === "product") return (d.skin?.applied || []).some((a) => a.productId === key) || (d.skin?.wash?.cleansers || []).includes(key);
+    if (type === "product") return appliedOf(d).some((a) => a.productId === key) || allCleansers(d).includes(key);
     if (type === "face") return (d.face?.tools || []).some((a) => a.toolId === key);
-    if (type === "tag") return (d.gut?.meals || []).some((m) => {
+    if (type === "tag") return mealsOf(d).some((m) => {
       const t = m.tags || {};
       return ["dairy", "flour", "caffeine", "alcohol"].includes(key) ? !!t[key] : (t[key] || 0) >= 2;
     });
     if (type === "common") {
       const c = d.common || {};
-      if (key === "sleepLow") return c.sleep === "6시간 이하";
+      if (key === "sleepLow") return c.sleep === "6시간 이하" || (c.sleepHours != null && c.sleepHours <= 6);
       if (key === "stressHigh") return c.stress === "높음";
       if (key === "dryAir") return (c.weather?.hum ?? 999) <= 40;
       if (key === "coldDay") return (c.weather?.temp ?? 999) <= 10;
     }
-    if (type === "wash") return Object.values(d.skin?.wash?.zones || {}).includes("대충");
+    if (type === "wash") return Object.values(allWashZones(d)).includes("대충");
     return false;
   };
   const hasTrouble = (d) => Object.values(d?.skin?.result?.zones || {}).some((v) => v >= 2)
     || Object.values(d?.skin?.result?.subs || {}).some((v) => v >= 2);
   const hasGut = (d) => (d?.gut?.results || []).some((r) => Object.values(r.symptoms || {}).some((v) => v >= 2));
-  /* 해당 결과를 판단할 만한 기록이 그날 있었는지 */
   const recorded = (d, effect) => {
     if (!d) return false;
     if (effect === "피부 트러블") return Object.keys(d.skin?.result?.zones || {}).length > 0 || Object.keys(d.skin?.result?.subs || {}).length > 0;
@@ -1752,20 +2157,18 @@ export default function BodySignal() {
     if (effect === "얼굴 부기") return Object.keys(d.face?.result || {}).length > 0;
     return false;
   };
-  /* 요인을 판단할 만한 기록이 그날 있었는지 */
   const causeRecorded = (d, cause) => {
     if (!d) return false;
     const t = cause.split(":")[0];
-    if (t === "product" || t === "wash") return !!(d.skin?.applied?.length || d.skin?.wash?.cleansers?.length || Object.keys(d.skin?.wash?.zones || {}).length);
+    if (t === "product" || t === "wash") return !!(appliedOf(d).length || allCleansers(d).length || Object.keys(allWashZones(d)).length);
     if (t === "face") return !!(d.face?.tools?.length);
     if (t === "tag") return !!(d.gut?.meals?.length);
     if (t === "common") {
       if (cause.split(":")[1] === "dryAir" || cause.split(":")[1] === "coldDay") return !!d.common?.weather;
-      return !!(d.common && (d.common.sleep || d.common.stress));
+      return !!(d.common && (d.common.sleep || d.common.sleepHours != null || d.common.stress));
     }
     return false;
   };
-  /* true=결과 있음 / false=없음 / null=미기록이라 판단 불가 */
   const effectStatus = (days, base, effect, lag) => {
     const offs = lag === "당일" ? [0] : lag === "1일 후" ? [1] : lag === "2~3일 후" ? [2, 3] : [5, 6, 7];
     let anyRecorded = false;
@@ -1796,14 +2199,33 @@ export default function BodySignal() {
     Object.keys(state.days).forEach((k) => {
       const d = state.days[k];
       const eff = effectStatus(state.days, k, "피부 트러블", "2~3일 후");
-      const cr = kind === "face" ? !!(d.face?.tools?.length) : !!(d.skin?.applied?.length || d.skin?.wash?.cleansers?.length);
+      const cr = kind === "face" ? !!(d.face?.tools?.length) : !!(appliedOf(d).length || allCleansers(d).length);
       if (eff === null || !cr) { skipped++; return; }
       const has = kind === "face" ? (d.face?.tools || []).some((a) => a.toolId === id)
-        : (d.skin?.applied || []).some((a) => a.productId === id) || (d.skin?.wash?.cleansers || []).includes(id);
+        : appliedOf(d).some((a) => a.productId === id) || allCleansers(d).includes(id);
       if (has) { n++; if (eff) hit++; } else { without++; if (eff) wHit++; }
     });
     return { n, without, skipped, withRate: n ? hit / n : 0, withoutRate: without ? wHit / without : 0, gap: (n ? hit / n : 0) - (without ? wHit / without : 0) };
   };
+  /* 항목 하나(화장품·클렌징·괄사·피부 시술)를 쓴 날짜를 전부 모은다 — 리포트의 사용 달력용 */
+  const itemUsageDates = (id) => {
+    const set = new Set();
+    Object.keys(state.days).forEach((k) => {
+      const d = state.days[k];
+      if (appliedOf(d).some((a) => a.productId === id) || allCleansers(d).includes(id) || (d.face?.tools || []).some((f) => f.toolId === id)) {
+        set.add(k);
+      }
+    });
+    return set;
+  };
+  const itemOptions = useMemo(() => {
+    if (!state) return [];
+    return [
+      ...state.products.map((p) => ({ id: p.id, label: `${p.type === "cleanser" ? "🫧" : "💧"} ${p.brand ? p.brand + " " : ""}${p.name}` })),
+      ...state.cycles.filter((c) => c.part === "피부").map((c) => ({ id: c.id, label: `${c.icon || "⚡️"} ${c.name}` })),
+      ...state.faceTools.map((f) => ({ id: f.id, label: `${f.icon || "💖"} ${f.name}` })),
+    ];
+  }, [state]);
   const tierOf = (n) => !state ? "gray" : n <= state.settings.tierLow ? "gray" : n <= state.settings.tierMid ? "yellow" : "green";
   const tierMsg = (n, match) => {
     const t = tierOf(n);
@@ -1833,20 +2255,30 @@ export default function BodySignal() {
   };
 
   const dailyReport = useMemo(() => {
-    if (!state) return { cares: [], states: [], suspects: [], headline: "", hasIssue: false };
+    if (!state) return { careGroups: [], careCount: 0, states: [], suspects: [], headline: "", hasIssue: false, mealSummary: null };
     const d = state.days[today] || {};
-    const cares = [];
-    (d.skin?.wash?.cleansers || []).forEach((id) => cares.push({ icon: "🫧", text: `세안 · ${nameOf(id)}`, t: "" }));
-    (d.skin?.applied || []).forEach((a) => cares.push({ icon: "💧", text: `${nameOf(a.productId)} (${a.amount}/${a.method})`, t: a.t }));
+    /* 케어를 하나의 목록이 아니라 부위별로 묶어서 보여준다 */
+    const skinCares = [], bodyCares = [], faceCares = [];
+    allCleansers(d).forEach((id) => skinCares.push({ icon: "🫧", text: `세안 · ${nameOf(id)}`, t: "" }));
+    appliedOf(d).forEach((a) => skinCares.push({ icon: "💧", text: `[${a.slot}] ${nameOf(a.productId)} (${a.amount}/${a.method})`, t: a.t }));
     (d.muscle || []).forEach((m) => {
       const mu = state.muscles.find((x) => x.id === m.muscleId);
-      cares.push({ icon: mu?.icon || "💪", text: `${mu?.name || "부위"} · ${m.move}${m.feel ? ` → ${m.feel}` : ""}`, t: m.t });
+      const mv = state.moves.find((x) => x.id === m.moveId);
+      bodyCares.push({ icon: mu?.icon || "💪", text: `${mu?.name || "부위"} · ${mv?.name || m.move || "케어"}${m.feel ? ` → ${m.feel}` : ""}`, t: m.t });
     });
     (d.face?.tools || []).forEach((f) => {
       const ft = state.faceTools.find((x) => x.id === f.toolId);
-      cares.push({ icon: ft?.icon || "💖", text: `${ft?.name || "괄사"} 사용`, t: f.t });
+      faceCares.push({ icon: ft?.icon || "💖", text: `${ft?.name || "괄사"} 사용`, t: f.t });
     });
-    (d.gut?.meals || []).forEach((m) => cares.push({ icon: "🍽️", text: m.name, t: m.t }));
+    const careGroups = [
+      { key: "skin", label: "✨ 피부", items: skinCares },
+      { key: "body", label: "💪 바디", items: bodyCares },
+      { key: "face", label: "💖 얼굴", items: faceCares },
+    ].filter((g) => g.items.length > 0);
+    const careCount = skinCares.length + bodyCares.length + faceCares.length;
+
+    const meals = mealsOf(d);
+    const summary = mealSummary(meals);
 
     const states = [];
     const zEntries = Object.entries(d.skin?.result?.zones || {}).filter(([, v]) => v >= 1);
@@ -1868,11 +2300,10 @@ export default function BodySignal() {
       [2, 3, 5, 6, 7].forEach((ago) => {
         const past = state.days[addDays(today, -ago)];
         if (!past) return;
-        const ids = [...new Set([...(past.skin?.applied || []).map((a) => a.productId), ...(past.skin?.wash?.cleansers || [])])];
+        const ids = [...new Set([...appliedOf(past).map((a) => a.productId), ...allCleansers(past)])];
         ids.forEach((id) => {
           if (suspects.some((s) => s.id === id)) return;
-          const st = itemStats(id, "skin");
-          suspects.push({ id, name: nameOf(id), dayAgo: ago, ...st });
+          suspects.push({ id, name: nameOf(id), dayAgo: ago, ...itemStats(id, "skin") });
         });
         (past.face?.tools || []).forEach((f) => {
           if (suspects.some((s) => s.id === f.toolId)) return;
@@ -1883,29 +2314,29 @@ export default function BodySignal() {
     suspects.sort((a, b) => b.gap - a.gap);
 
     const headline = hasIssue
-      ? `오늘은 눈에 띄는 변화가 있어요. 케어 ${cares.length}건 기록됨. 아래에서 며칠 전 기록을 함께 볼 수 있어요.`
-      : cares.length ? `오늘 케어 ${cares.length}건 기록됨. 특별한 이상 신호는 없어요 ✨`
+      ? `오늘은 눈에 띄는 변화가 있어요. 케어 ${careCount}건 기록됨. 아래에서 며칠 전 기록을 함께 볼 수 있어요.`
+      : careCount ? `오늘 케어 ${careCount}건 기록됨. 특별한 이상 신호는 없어요 ✨`
         : "아직 오늘 기록이 없어요. 홈에서 오늘 할 일부터 체크해 보세요.";
-    return { cares, states, suspects: suspects.slice(0, 4), headline, hasIssue };
+    return { careGroups, careCount, states, suspects: suspects.slice(0, 4), headline, hasIssue, mealSummary: summary };
   }, [state, today]);
 
   const rangeReport = (days) => {
-    const empty = { days, avgFill: 0, cycleKeep: 0, troubleDays: 0, gutDays: 0, skinLogged: 0, gutLogged: 0, missing: days, topProducts: [], topMuscles: [], neglected: [] };
+    const empty = { days, recordedDays: 0, cycleKeep: 0, troubleDays: 0, gutDays: 0, skinLogged: 0, gutLogged: 0, missing: days, topProducts: [], topMuscles: [], neglected: [] };
     if (!state) return empty;
     const keys = [];
     for (let i = 0; i < days; i++) keys.push(addDays(today, -i));
     const rec = keys.map((k) => state.days[k]).filter(Boolean);
     if (!rec.length) return empty;
-    const avgFill = keys.reduce((a, k) => a + (state.days[k] ? fillOf(state.days[k]) : 0), 0) / days;
+    const recordedDays = keys.filter((k) => state.days[k]).length;
     const skinLogged = keys.filter((k) => recorded(state.days[k], "피부 트러블")).length;
     const gutLogged = keys.filter((k) => recorded(state.days[k], "속 불편")).length;
     const troubleDays = keys.filter((k) => hasTrouble(state.days[k])).length;
     const gutDays = keys.filter((k) => hasGut(state.days[k])).length;
-    const missing = days - keys.filter((k) => state.days[k]).length;
+    const missing = days - recordedDays;
     const pCount = {}, mCount = {};
     keys.forEach((k) => {
       const d = state.days[k]; if (!d) return;
-      [...(d.skin?.applied || []).map((a) => a.productId), ...(d.skin?.wash?.cleansers || [])].forEach((id) => { pCount[id] = (pCount[id] || 0) + 1; });
+      [...appliedOf(d).map((a) => a.productId), ...allCleansers(d)].forEach((id) => { pCount[id] = (pCount[id] || 0) + 1; });
       (d.muscle || []).forEach((m) => { mCount[m.muscleId] = (mCount[m.muscleId] || 0) + 1; });
       (d.face?.tools || []).forEach((f) => { mCount[f.toolId] = (mCount[f.toolId] || 0) + 1; });
     });
@@ -1918,18 +2349,16 @@ export default function BodySignal() {
       const expect = Math.max(1, Math.floor(days / cd));
       const actual = keys.filter((k) => {
         const d = state.days[k]; if (!d) return false;
-        return (d.skin?.applied || []).some((a) => a.productId === x.id)
+        return appliedOf(d).some((a) => a.productId === x.id)
           || (d.muscle || []).some((m) => m.muscleId === x.id)
           || (d.face?.tools || []).some((f) => f.toolId === x.id);
       }).length;
       slots += expect; kept += Math.min(actual, expect);
     });
-    return { days, avgFill, cycleKeep: slots ? kept / slots : 0, troubleDays, gutDays, skinLogged, gutLogged, missing, topProducts, topMuscles, neglected };
+    return { days, recordedDays, cycleKeep: slots ? kept / slots : 0, troubleDays, gutDays, skinLogged, gutLogged, missing, topProducts, topMuscles, neglected };
   };
 
-  /* 제품 사용 횟수 · 소진 추정 */
-  const useCount = (id) => Object.values(state.days).filter((d) =>
-    (d.skin?.applied || []).some((a) => a.productId === id) || (d.skin?.wash?.cleansers || []).includes(id)).length;
+  const useCount = (id) => Object.values(state.days).filter((d) => appliedOf(d).some((a) => a.productId === id) || allCleansers(d).includes(id)).length;
   const productInfo = (p) => {
     const used = useCount(p.id);
     const total = p.totalUses || 60;
@@ -1967,7 +2396,6 @@ export default function BodySignal() {
     return { testing, stock, pao };
   }, [state]);
 
-  /* 날씨 자동 수집 */
   const [wxBusy, setWxBusy] = useState(false);
   const [wxErr, setWxErr] = useState(null);
   const fetchWeather = () => {
@@ -1980,14 +2408,13 @@ export default function BodySignal() {
         const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m`);
         const j = await r.json();
         const c = j.current || {};
-        setDay({ common: { ...(state.days[today]?.common || {}), weather: { temp: c.temperature_2m, hum: c.relative_humidity_2m, t: nowHM() } } });
+        setDay({ common: { ...(day.common || {}), weather: { temp: c.temperature_2m, hum: c.relative_humidity_2m, t: nowHM() } } });
         flash("날씨 기록됨 🌤️");
       } catch { setWxErr("날씨를 가져오지 못했어요. 아래에서 직접 입력해도 돼요."); }
       setWxBusy(false);
     }, () => { setWxErr("위치 권한이 필요해요."); setWxBusy(false); }, { timeout: 8000 });
   };
 
-  /* 내보내기 */
   const download = (name, text, type) => {
     const url = URL.createObjectURL(new Blob([text], { type }));
     const a = document.createElement("a");
@@ -1999,19 +2426,20 @@ export default function BodySignal() {
   };
   const exportJSON = () => download(`body-signal-${today}.json`, JSON.stringify({ ...state, photos: state.photos }, null, 2), "application/json");
   const exportCSV = () => {
-    const head = ["날짜", "위상", "수면", "스트레스", "물", "기온", "습도", "쓴제품", "피부트러블", "속불편", "케어부위", "괄사", "식사수"];
+    const head = ["날짜", "위상", "수면", "스트레스", "물", "기온", "습도", "쓴제품", "피부트러블", "속불편", "케어부위", "괄사", "식사수", "식사요약"];
     const rows = Object.keys(state.days).sort().map((k) => {
       const d = state.days[k], c = d.common || {};
-      const prods = [...new Set([...(d.skin?.applied || []).map((a) => a.productId), ...(d.skin?.wash?.cleansers || [])])].map(nameOf).join(" | ");
+      const prods = [...new Set([...appliedOf(d).map((a) => a.productId), ...allCleansers(d)])].map(nameOf).join(" | ");
+      const meals = mealsOf(d);
       return [k, phaseOf(k, state.cycleInfo) || "", c.sleep || "", c.stress || "", c.water || 0,
         c.weather?.temp ?? "", c.weather?.hum ?? "", prods,
         recorded(d, "피부 트러블") ? (hasTrouble(d) ? "있음" : "없음") : "미기록",
         recorded(d, "속 불편") ? (hasGut(d) ? "있음" : "없음") : "미기록",
         (d.muscle || []).map((m) => nameOf(m.muscleId)).join(" | "),
         (d.face?.tools || []).map((f) => nameOf(f.toolId)).join(" | "),
-        (d.gut?.meals || []).length].map((x) => `"${String(x).replace(/"/g, '""')}"`).join(",");
+        meals.length, mealSummary(meals) || ""].map((x) => `"${String(x).replace(/"/g, '""')}"`).join(",");
     });
-    download(`body-signal-${today}.csv`, "\uFEFF" + [head.join(","), ...rows].join("\n"), "text/csv;charset=utf-8");
+    download(`body-signal-${today}.csv`, "﻿" + [head.join(","), ...rows].join("\n"), "text/csv;charset=utf-8");
   };
 
   const causeOptions = useMemo(() => {
@@ -2031,7 +2459,6 @@ export default function BodySignal() {
   }, [state]);
   const causeLabel = (cause) => (causeOptions.find((o) => o.v === cause) || {}).l || cause;
 
-  /* 자동 탐지 — 모든 요인 × 결과 × 시차를 훑어 조건을 넘긴 것만 노출 */
   const autoFindings = useMemo(() => {
     if (!state) return { ready: false, dayCount: 0, list: [] };
     const dayCount = Object.keys(state.days).length;
@@ -2070,7 +2497,7 @@ export default function BodySignal() {
     return { h: { cause: auto.cause, effect: auto.effect, lag: auto.lag }, ...auto, auto: true };
   }, [state, autoFindings]);
 
-  const todayPhase = state ? phaseOf(today, state.cycleInfo) : null;
+  const todayPhase = state ? phaseOf(date, state.cycleInfo) : null;
 
   if (!state) return (
     <div className="min-h-screen flex items-center justify-center" style={{ background: C.bg, ...font }}>
@@ -2085,21 +2512,23 @@ export default function BodySignal() {
     <div className="min-h-screen" style={{ background: C.bg, ...font }}>
       <div className="max-w-md mx-auto px-4"
         style={{ paddingTop: "calc(1.5rem + env(safe-area-inset-top))", paddingBottom: "calc(7rem + env(safe-area-inset-bottom))" }}>
-        <div className="flex items-baseline justify-between mb-4 px-1">
+        <div className="flex items-baseline justify-between mb-3 px-1">
           <div>
             <div className="text-2xl font-extrabold tracking-tight" style={{ color: C.ink }}>Body Signal</div>
-            <div className="text-xs mt-0.5" style={{ color: C.sub }}>{today} · 할 일 {dueCount}건 · 입력 {pctStr(pct.total)}</div>
+            <div className="text-xs mt-0.5" style={{ color: C.sub }}>할 일 {dueCount}건</div>
           </div>
           <span className="px-2.5 h-9 rounded-2xl flex items-center text-sm font-extrabold"
             style={{ background: dueCount ? C.redSoft : C.greenSoft, color: dueCount ? C.red : C.green }}>{dueCount ? `⭐️ ${dueCount}` : "✓"}</span>
         </div>
 
-        {tab === "home" && <HomeTab {...{ state, setState, day, setDay, pct, board, doBoard, bestPattern, causeLabel, tierOf, tierMsg, setTab, hkWrite, todayPhase, alerts, testInfo, productInfo, fetchWeather, wxBusy, wxErr }} />}
-        {tab === "skin" && <SkinTab {...{ state, setState, day, setDay, flash, pct }} />}
-        {tab === "muscle" && <MuscleTab {...{ state, setState, day, setDay, today, flash, pct, hkWrite, photos, addPhoto }} />}
-        {tab === "gut" && <GutTab {...{ state, setState, day, setDay, flash, pct }} />}
-        {tab === "report" && <ReportTab {...{ state, setState, today, pct, dailyReport, rangeReport, hypoStats, causeLabel, tierOf, tierMsg, phaseStats, setTab, autoFindings, uid }} />}
-        {tab === "settings" && <SettingsTab {...{ state, setState, causeOptions, flash, productInfo, testInfo, testingOther, startTest, exportJSON, exportCSV, today, resetAll }} />}
+        {tab !== "settings" && tab !== "report" && <DateBar date={date} setDate={setDate} isToday={isToday} />}
+
+        {tab === "home" && <HomeTab {...{ state, setState, day, setDay, progress, board, doBoard, bestPattern, causeLabel, tierOf, tierMsg, setTab, todayPhase, alerts, testInfo, productInfo, fetchWeather, wxBusy, wxErr, isToday }} />}
+        {tab === "skin" && <SkinTab {...{ state, setState, day, setDay, flash }} />}
+        {tab === "muscle" && <MuscleTab {...{ state, setState, day, setDay, today: date, flash, photos, addPhoto }} />}
+        {tab === "gut" && <GutTab {...{ state, setState, day, setDay, flash }} />}
+        {tab === "report" && <ReportTab {...{ state, setState, today, dailyReport, rangeReport, hypoStats, causeLabel, tierOf, tierMsg, phaseStats, setTab, autoFindings, uid, itemOptions, itemUsageDates }} />}
+        {tab === "settings" && <SettingsTab {...{ state, setState, causeOptions, flash, productInfo, testInfo, testingOther, startTest, exportJSON, exportCSV, resetAll }} />}
       </div>
 
       {toast && (
