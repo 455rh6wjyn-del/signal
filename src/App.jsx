@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import storage from "./storage.js";
-import { getPhoto, putPhoto, listPhotoKeys, clearPhotos, deletePhoto } from "./photos.js";
+import { getPhoto, putPhoto, listPhotoKeys, clearPhotos } from "./photos.js";
 
 /* 음식 태그를 모델에 물어보고 싶을 때 쓰는 중계 서버 주소.
    비워두면 아래 FOOD_RULES 로 기기 안에서 추천한다(기본값). */
@@ -45,6 +45,7 @@ const SKIN_SLOTS = ["아침", "저녁"];
 const MEAL_MAIN = ["아침", "점심", "저녁"];
 const SNACK = "간식";
 const MEAL_SLOTS = [...MEAL_MAIN, SNACK];
+const DEVICE_KINDS = [["absorb", "흡수 디바이스", "화장품이 잘 스며들게 도와요"], ["wipe", "닦아내는 디바이스", "화장품과 같이 쓰고 닦아내요"]];
 
 /* ═══════ 음식 → 태그 추천 (기기 안에서 동작) ═══════
    키워드가 이름에 들어 있으면 그 태그를 얹는다. 위에서 아래로 훑으며 덮어쓰므로
@@ -80,7 +81,6 @@ const guessTags = (rawName) => {
     if (!hit) return;
     hits.push(hit);
     Object.entries(patch).forEach(([k, v]) => {
-      // 강도(0~3)는 더 센 쪽을 남기고, 참/거짓과 양은 그대로 덮는다
       if (typeof v === "number" && typeof tags[k] === "number") tags[k] = Math.max(tags[k], v);
       else tags[k] = v;
     });
@@ -117,29 +117,31 @@ const DEFAULT = {
   ],
   acneTypes: ["좁쌀", "화농성", "붉은 자국", "블랙헤드", "각질"],
   products: [
-    { id: "cl1", type: "cleanser", brand: "", name: "클렌징 오일 (1차)", ing: "", verdict: "맞음", opened: null, stage: "일상", testStart: null, pao: 12, totalUses: 120 },
-    { id: "cl2", type: "cleanser", brand: "", name: "폼 클렌저 (2차)", ing: "", verdict: "맞음", opened: null, stage: "일상", testStart: null, pao: 6, totalUses: 60 },
-    { id: "cl3", type: "cleanser", brand: "", name: "시르미오네 비누", ing: "", verdict: "테스트중", opened: null, stage: "일상", testStart: null, pao: 6, totalUses: 60 },
-    { id: "p1", type: "cosmetic", brand: "", name: "토너패드", ing: "", verdict: "테스트중", opened: null, stage: "일상", testStart: null, pao: 6, totalUses: 60 },
-    { id: "p2", type: "cosmetic", brand: "", name: "비타C 세럼", ing: "", verdict: "맞음", opened: null, stage: "일상", testStart: null, pao: 6, totalUses: 60 },
-    { id: "p3", type: "cosmetic", brand: "", name: "레티놀 PDRN 앰플", ing: "", verdict: "테스트중", opened: null, stage: "일상", testStart: null, pao: 6, totalUses: 60 },
-    { id: "p4", type: "cosmetic", brand: "메디큐브", name: "모공패드", ing: "", verdict: "테스트중", opened: null, stage: "일상", testStart: null, pao: 6, totalUses: 60 },
-    { id: "p5", type: "cosmetic", brand: "ISOI", name: "블레미쉬 패드", ing: "", verdict: "맞음", opened: null, stage: "일상", testStart: null, pao: 6, totalUses: 60 },
-    { id: "p6", type: "cosmetic", brand: "", name: "로션", ing: "", verdict: "맞음", opened: null, stage: "일상", testStart: null, pao: 6, totalUses: 60 },
-    { id: "p7", type: "cosmetic", brand: "", name: "크림", ing: "", verdict: "맞음", opened: null, stage: "일상", testStart: null, pao: 6, totalUses: 60 },
-    { id: "p8", type: "cosmetic", brand: "", name: "슬리핑팩", ing: "", verdict: "테스트중", opened: null, stage: "일상", testStart: null, pao: 6, totalUses: 60 },
+    { id: "cl1", type: "cleanser", brand: "", name: "클렌징 오일 (1차)", ing: "", verdict: "맞음", stage: "일상", testStart: null },
+    { id: "cl2", type: "cleanser", brand: "", name: "폼 클렌저 (2차)", ing: "", verdict: "맞음", stage: "일상", testStart: null },
+    { id: "cl3", type: "cleanser", brand: "", name: "시르미오네 비누", ing: "", verdict: "테스트중", stage: "일상", testStart: null },
+    { id: "p1", type: "cosmetic", brand: "", name: "토너패드", ing: "", verdict: "테스트중", stage: "일상", testStart: null },
+    { id: "p2", type: "cosmetic", brand: "", name: "비타C 세럼", ing: "", verdict: "맞음", stage: "일상", testStart: null },
+    { id: "p3", type: "cosmetic", brand: "", name: "레티놀 PDRN 앰플", ing: "", verdict: "테스트중", stage: "일상", testStart: null },
+    { id: "p4", type: "cosmetic", brand: "메디큐브", name: "모공패드", ing: "", verdict: "테스트중", stage: "일상", testStart: null },
+    { id: "p5", type: "cosmetic", brand: "ISOI", name: "블레미쉬 패드", ing: "", verdict: "맞음", stage: "일상", testStart: null },
+    { id: "p6", type: "cosmetic", brand: "", name: "로션", ing: "", verdict: "맞음", stage: "일상", testStart: null },
+    { id: "p7", type: "cosmetic", brand: "", name: "크림", ing: "", verdict: "맞음", stage: "일상", testStart: null },
+    { id: "p8", type: "cosmetic", brand: "", name: "슬리핑팩", ing: "", verdict: "테스트중", stage: "일상", testStart: null },
+  ],
+  devices: [
+    { id: "d1", name: "듀얼소닉 프로페셔널 알파", icon: "⚡️", kind: "absorb", cycleDays: 7, lead: 1, lastUsed: null },
+    { id: "d2", name: "알페이스S", icon: "💡", kind: "absorb", cycleDays: 3, lead: 1, lastUsed: null },
   ],
   methods: ["손", "쿼드쎄라", "패드"],
   amounts: ["소량", "보통", "듬뿍"],
   feels: ["매끈함", "촉촉함", "따가움", "화끈거림", "유분감", "무거움", "겉돎"],
   symptoms: ["소화불편", "속쓰림", "더부룩함"],
   presets: [
-    { id: "r1", name: "아침 루틴", slot: "아침", items: ["p1", "p2", "p6"] },
-    { id: "r2", name: "저녁 루틴", slot: "저녁", items: ["p1", "p3", "p7", "p8"] },
+    { id: "r1", name: "아침 루틴", slot: "아침", cleanserIds: [], cosmeticIds: ["p1", "p2", "p6"], deviceIds: [] },
+    { id: "r2", name: "저녁 루틴", slot: "저녁", cleanserIds: [], cosmeticIds: ["p1", "p3", "p7", "p8"], deviceIds: [] },
   ],
   cycles: [
-    { id: "c1", name: "듀얼소닉 프로페셔널 알파", part: "피부", cycleDays: 7, lead: 1, icon: "⚡️", lastDone: null },
-    { id: "c2", name: "알페이스S", part: "피부", cycleDays: 3, lead: 1, icon: "💡", lastDone: null },
     { id: "c3", name: "각질 제거", part: "피부", cycleDays: 5, lead: 1, icon: "🧽", lastDone: null },
     { id: "c4", name: "마스크팩", part: "피부", cycleDays: 4, lead: 1, icon: "🧖‍♀️", lastDone: null },
     { id: "c5", name: "체형 점검", part: "바디", cycleDays: 30, lead: 3, icon: "📐", lastDone: null },
@@ -175,7 +177,6 @@ const DEFAULT = {
     good: ["나이아신아마이드", "살리실릭애씨드", "아젤라익애씨드", "판테놀"],
   },
   hypotheses: [], photos: [], days: {},
-  // 매번 태그를 다시 고르지 않아도 되게, 자주 마시는 음료 몇 개를 기본으로 넣어둔다.
   savedMeals: [
     { id: "sm1", name: "아메리카노", tags: guessTags("아메리카노").tags },
     { id: "sm2", name: "카페라떼", tags: guessTags("카페라떼").tags },
@@ -189,6 +190,7 @@ const TAG_LEVELS = [["spicy", "맵기"], ["oily", "기름짐"], ["sugar", "당�
 const LAGS = ["당일", "1일 후", "2~3일 후", "5~7일 후"];
 const EFFECTS = ["피부 트러블", "속 불편", "근육 뻐근함", "얼굴 부기"];
 const VERDICTS = ["맞음", "테스트중", "안맞음"];
+const PRODUCT_TYPES = [["cleanser", "세안"], ["cosmetic", "기초"], ["gel", "디바이스용 젤"]];
 const ICONS = ["✨", "⭐️", "❤️", "💖", "💧", "🌸", "🍋", "🧖‍♀️", "🧽", "⚡️", "💡", "📷", "📐", "💪", "🦵", "🍑", "🦶", "🧣", "🙆‍♀️", "💎", "🪮", "🌙", "🍽️", "😴", "🧠"];
 const LV_TEXT = ["없음", "약간", "여러 개", "심함"];
 const STAGES = ["보관중", "테스트중", "일상", "중단"];
@@ -196,26 +198,43 @@ const FEELS_CARE = ["시원함", "변화없음", "더 뻐근함"];
 const TEST_DAYS = 14;
 
 /* ═══════ 하루 기록 읽기 도우미 ═══════
-   세안·도포가 슬롯(아침/저녁)으로 나뉘어서, 하루 전체를 볼 때 쓰는 것들 */
+   세안·화장품·디바이스가 슬롯(아침/저녁)으로 나뉜다.
+   applied 배열 하나에 화장품(kind:"cosmetic")과 디바이스 사용(kind:"device")이 함께 들어간다 —
+   "이 항목을 그 날 썼는가"를 물을 때 종류를 가리지 않고 한 군데만 보면 되게 하려고 그렇다. */
 const washOf = (d, slot) => d?.skin?.wash?.[slot] || null;
 const allCleansers = (d) => Object.values(d?.skin?.wash || {}).flatMap((w) => w?.cleansers || []);
 const allWashZones = (d) => Object.values(d?.skin?.wash || {}).reduce((a, w) => ({ ...a, ...(w?.zones || {}) }), {});
 const appliedOf = (d, slot) => (d?.skin?.applied || []).filter((a) => !slot || a.slot === slot);
+const cosmeticsOf = (d, slot) => appliedOf(d, slot).filter((a) => a.kind !== "device");
+const deviceUsesOf = (d, slot) => appliedOf(d, slot).filter((a) => a.kind === "device");
+/* 그 날 그 항목(화장품이든 디바이스든)을 실제로 썼는지 — 흡수 디바이스는 화장품에 딸려서,
+   닦아내는 디바이스는 함께 쓴 화장품이 딸려서 기록되므로 둘 다 훑는다 */
+const usedIdsOf = (d, slot) => appliedOf(d, slot).flatMap((a) =>
+  a.kind === "device" ? [a.deviceId, ...(a.withCosmeticIds || [])] : [a.productId, ...(a.absorbDeviceIds || [])]);
 const mealsOf = (d, slot) => (d?.gut?.meals || []).filter((m) => !slot || m.slot === slot);
-/* 그 슬롯에 뭐라도 기록됐나 */
 const skinSlotDone = (d, slot) => !!(washOf(d, slot)?.cleansers?.length || Object.keys(washOf(d, slot)?.zones || {}).length || appliedOf(d, slot).length);
 
 /* ═══════ 예전 기록 이어받기 ═══════ */
-const migrateDay = (d) => {
+const migrateDay = (d, deviceIdSet) => {
   if (!d) return d;
   const out = { ...d };
   if (d.skin) {
     const sk = { ...d.skin };
-    // 예전엔 wash 가 { cleansers, zones } 평면 구조였다 → 저녁 슬롯으로 옮긴다
     if (sk.wash && (Array.isArray(sk.wash.cleansers) || sk.wash.zones)) {
       sk.wash = { 저녁: { cleansers: sk.wash.cleansers || [], zones: sk.wash.zones || {} } };
     }
-    sk.applied = (sk.applied || []).map((a) => ({ ...a, id: a.id || uid(), slot: a.slot || "저녁" }));
+    sk.applied = (sk.applied || []).map((a) => {
+      if (a.kind === "device" || a.kind === "cosmetic") {
+        return a.kind === "device"
+          ? { id: a.id || uid(), kind: "device", deviceId: a.deviceId, slot: a.slot || "저녁", withCosmeticIds: a.withCosmeticIds || [], t: a.t }
+          : { id: a.id || uid(), kind: "cosmetic", productId: a.productId, slot: a.slot || "저녁", amount: a.amount, method: a.method, feels: a.feels || [], absorbDeviceIds: a.absorbDeviceIds || [], t: a.t };
+      }
+      // 더 예전 형식: productId 하나만 있고 kind 가 없다. 디바이스 목록에 있는 id 면 device 로 옮긴다.
+      const isDevice = deviceIdSet && deviceIdSet.has(a.productId);
+      return isDevice
+        ? { id: a.id || uid(), kind: "device", deviceId: a.productId, slot: a.slot || "저녁", withCosmeticIds: [], t: a.t }
+        : { id: a.id || uid(), kind: "cosmetic", productId: a.productId, slot: a.slot || "저녁", amount: a.amount, method: a.method, feels: a.feels || [], absorbDeviceIds: [], t: a.t };
+    });
     out.skin = sk;
   }
   if (d.gut) {
@@ -239,18 +258,28 @@ const migrate = (raw) => {
       if (!byName.has(nm)) { const id = uid(); byName.set(nm, id); moves.push({ id, name: nm }); }
       return byName.get(nm);
     };
-    s.muscles = (raw?.muscles || DEFAULT.muscles).map((m) => ({
-      ...m,
-      moveIds: m.moveIds || (m.moves || []).map(pick),
-    }));
+    s.muscles = (raw?.muscles || DEFAULT.muscles).map((m) => ({ ...m, moveIds: m.moveIds || (m.moves || []).map(pick) }));
     s.moves = moves.length ? moves : DEFAULT.moves;
   }
-  s.muscles = (s.muscles || []).map((m) => {
-    const { moves, ...rest } = m;
-    return { ...rest, moveIds: m.moveIds || [] };
-  });
-  s.presets = (s.presets || []).map((p) => ({ ...p, slot: p.slot || "아침" }));
-  s.days = Object.fromEntries(Object.entries(raw?.days || {}).map(([k, d]) => [k, migrateDay(d)]));
+  s.muscles = (s.muscles || []).map((m) => { const { moves, ...rest } = m; return { ...rest, moveIds: m.moveIds || [] }; });
+
+  // 예전엔 피부 기기(듀얼소닉 등)가 cycles 안에 섞여 있었다 → devices 로 분리
+  if (!Array.isArray(raw?.devices)) {
+    const fromCycles = (raw?.cycles || []).filter((c) => /듀얼소닉|알페이스/.test(c.name));
+    s.devices = fromCycles.length
+      ? fromCycles.map((c) => ({ id: c.id, name: c.name, icon: c.icon || "⚡️", kind: "absorb", cycleDays: c.cycleDays, lead: c.lead, lastUsed: c.lastDone }))
+      : DEFAULT.devices;
+    s.cycles = (raw?.cycles || DEFAULT.cycles).filter((c) => !/듀얼소닉|알페이스/.test(c.name));
+  }
+  s.devices = (s.devices || []).map((dv) => ({ ...dv, kind: dv.kind === "wipe" ? "wipe" : "absorb" }));
+
+  s.presets = (raw?.presets || DEFAULT.presets).map((p) => ({
+    id: p.id, name: p.name, slot: p.slot || "아침",
+    cleanserIds: p.cleanserIds || [], cosmeticIds: p.cosmeticIds || p.items || [], deviceIds: p.deviceIds || [],
+  }));
+
+  const deviceIdSet = new Set(s.devices.map((dv) => dv.id));
+  s.days = Object.fromEntries(Object.entries(raw?.days || {}).map(([k, d]) => [k, migrateDay(d, deviceIdSet)]));
   return s;
 };
 
@@ -264,8 +293,8 @@ const SectionTitle = ({ children, right }) => (
     <div className="text-base font-bold" style={{ color: C.ink }}>{children}</div>{right}
   </div>
 );
-const Chip = ({ active, onClick, children, tone, style }) => (
-  <button onClick={onClick} className="px-3 py-2 rounded-xl text-sm font-semibold"
+const Chip = ({ active, onClick, children, tone, dense, style }) => (
+  <button onClick={onClick} className={dense ? "px-2.5 py-1.5 rounded-lg text-xs font-semibold" : "px-3 py-2 rounded-xl text-sm font-semibold"}
     style={{
       background: active ? (tone === "warn" ? C.redSoft : tone === "pink" ? C.pinkSoft : C.accentSoft) : C.graySoft,
       color: active ? (tone === "warn" ? C.red : tone === "pink" ? C.pink : C.accentText) : C.sub, border: "none", ...style,
@@ -316,35 +345,7 @@ const Chevron = ({ open }) => (
     <path d="M9 5l7 7-7 7" stroke={open ? "#6D5EF0" : "#A5A1B0"} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
-const Row = ({ icon, title, sub, open, onToggle, onLongPress, right, children, sorting, onUp, onDown }) => {
-  const timer = useRef(null);
-  const start = () => { if (onLongPress) timer.current = setTimeout(onLongPress, 550); };
-  const stop = () => clearTimeout(timer.current);
-  if (sorting) return (
-    <div className="rounded-2xl mb-2 flex items-center gap-2 p-3" style={{ background: C.graySoft }}>
-      {icon && <span className="text-base">{icon}</span>}
-      <div className="text-sm font-bold flex-1 truncate" style={{ color: C.ink }}>{title}</div>
-      <button onClick={onUp} className="w-9 h-9 rounded-xl text-base font-extrabold" style={{ background: C.card, color: C.accentText, border: "none" }}>↑</button>
-      <button onClick={onDown} className="w-9 h-9 rounded-xl text-base font-extrabold" style={{ background: C.card, color: C.accentText, border: "none" }}>↓</button>
-    </div>
-  );
-  return (
-    <div className="rounded-2xl mb-2" style={{ background: open ? C.graySoft : "transparent" }}>
-      <button onClick={onToggle} onPointerDown={start} onPointerUp={stop} onPointerLeave={stop}
-        className="w-full flex items-center gap-2 p-3 text-left" style={{ background: "none", border: "none" }}>
-        {icon && <span className="text-base">{icon}</span>}
-        <div className="flex-1 min-w-0">
-          <div className="text-sm font-bold truncate" style={{ color: C.ink }}>{title}</div>
-          {sub && <div className="text-xs truncate" style={{ color: C.sub }}>{sub}</div>}
-        </div>
-        {right}
-        <Chevron open={open} />
-      </button>
-      {open && <div className="px-3 pb-3">{children}</div>}
-    </div>
-  );
-};
-/* 설정 화면의 접이식 묶음 · 정렬바 · 목록 편집기 — 전부 모듈 최상단 */
+/* 설정 화면의 접이식 큰 묶음(예: "피부 기록 항목") — 안쪽 항목들은 아래 카드 리스트가 담당한다 */
 const Acc = ({ id, title, desc, openId, setOpen, children }) => (
   <Card style={{ padding: 0, overflow: "hidden" }}>
     <button onClick={() => setOpen(openId === id ? "" : id)} className="w-full text-left p-5" style={{ background: "none", border: "none" }}>
@@ -359,12 +360,6 @@ const Acc = ({ id, title, desc, openId, setOpen, children }) => (
     {openId === id && <div className="px-5 pb-5">{children}</div>}
   </Card>
 );
-const SortBar = ({ active, label, onDone }) => active ? (
-  <div className="flex items-center gap-2 mb-2 p-2.5 rounded-2xl" style={{ background: C.accentSoft }}>
-    <span className="text-xs font-bold flex-1" style={{ color: C.accentText }}>↕️ {label} 순서 변경 중</span>
-    <button onClick={onDone} className="px-3 py-1.5 rounded-xl text-xs font-bold" style={{ background: C.accent, color: "#fff", border: "none" }}>완료</button>
-  </div>
-) : <div className="text-xs mb-2" style={{ color: C.gray }}>길게 누르면 순서를 바꿀 수 있어요</div>;
 const IconPick = ({ cur, onPick }) => (
   <div className="flex flex-wrap gap-1 mb-2">
     {ICONS.map((ic) => (
@@ -373,53 +368,155 @@ const IconPick = ({ cur, onPick }) => (
     ))}
   </div>
 );
-const TagEditor = ({ list, onChange, placeholder, tone }) => {
-  const [v, setV] = useState("");
-  const mv = (i, d) => {
-    const a = [...list], j = i + d;
-    if (j < 0 || j >= a.length) return;
-    [a[i], a[j]] = [a[j], a[i]];
-    onChange(a);
+
+/* ═══════ 드래그로 순서 바꾸기 ═══════
+   포인터 이벤트만 쓴다(터치/마우스 공통) — 아이폰 사파리도 문제없이 동작한다.
+   손잡이(⠿)를 누르고 있는 동안만 드래그가 시작되고, 손가락 아래에 있는 카드를
+   document.elementFromPoint 로 찾아 실시간으로 표시만 하다가, 손을 떼는 순간 한 번에 순서를 바꾼다. */
+const useDragReorder = (items, onReorder) => {
+  const [dragId, setDragId] = useState(null);
+  const [overId, setOverId] = useState(null);
+  const ref = useRef({ items, onReorder });
+  ref.current = { items, onReorder };
+
+  useEffect(() => {
+    if (dragId == null) return;
+    const move = (e) => {
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const holder = el && el.closest("[data-drag-id]");
+      if (holder) setOverId(holder.getAttribute("data-drag-id"));
+    };
+    const up = () => {
+      setOverId((curOver) => {
+        const { items: curItems, onReorder: cb } = ref.current;
+        if (curOver != null && String(curOver) !== String(dragId)) {
+          const arr = [...curItems];
+          const from = arr.findIndex((x) => String(x.id) === String(dragId));
+          const to = arr.findIndex((x) => String(x.id) === String(curOver));
+          if (from !== -1 && to !== -1) {
+            const [moved] = arr.splice(from, 1);
+            arr.splice(to, 0, moved);
+            cb(arr);
+          }
+        }
+        return null;
+      });
+      setDragId(null);
+    };
+    window.addEventListener("pointermove", move, { passive: true });
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+  }, [dragId]);
+
+  return {
+    dragId, overId,
+    grip: (id) => ({ onPointerDown: (e) => { e.preventDefault(); setDragId(id); setOverId(id); } }),
   };
+};
+
+/* 드래그 가능한 카드 하나 — 왼쪽 손잡이는 드래그 전용, 나머지는 탭으로 열고 닫는다 */
+const DragCard = ({ id, dragState, active, tone, onTap, children }) => {
+  const { dragId, overId, grip } = dragState;
+  const dragging = String(dragId) === String(id);
+  const over = overId != null && String(overId) === String(id) && !dragging;
   return (
-    <>
-      <div className="space-y-1.5 mb-2">
-        {list.map((t, i) => (
-          <div key={t + i} className="flex items-center gap-1.5">
-            <span className="flex-1 text-sm font-semibold px-3 py-2 rounded-xl"
-              style={{ background: tone === "pink" ? C.pinkSoft : C.accentSoft, color: tone === "pink" ? C.pink : C.accentText }}>{t}</span>
-            <button onClick={() => mv(i, -1)} className="w-8 h-8 rounded-lg text-xs font-extrabold" style={{ background: C.card, color: C.accentText, border: "none" }}>↑</button>
-            <button onClick={() => mv(i, 1)} className="w-8 h-8 rounded-lg text-xs font-extrabold" style={{ background: C.card, color: C.accentText, border: "none" }}>↓</button>
-            <button onClick={() => onChange(list.filter((_, j) => j !== i))}
-              className="w-8 h-8 rounded-lg text-xs font-extrabold" style={{ background: C.redSoft, color: C.red, border: "none" }}>✕</button>
-          </div>
-        ))}
-        {list.length === 0 && <div className="text-xs" style={{ color: C.sub }}>항목이 없어요. 아래에서 추가해 주세요.</div>}
-      </div>
-      <div className="flex gap-2">
-        <Input value={v} onChange={(e) => setV(e.target.value)} placeholder={placeholder} className="flex-1" />
-        <Chip active tone={tone} onClick={() => { if (v.trim()) { onChange(list.concat([v.trim()])); setV(""); } }}>추가</Chip>
-      </div>
-    </>
+    <div data-drag-id={id} onClick={onTap} className="flex items-center gap-1 rounded-xl pl-1 pr-3 py-2 select-none cursor-pointer"
+      style={{
+        background: active ? (tone === "pink" ? C.pinkSoft : C.accentSoft) : C.graySoft,
+        color: active ? (tone === "pink" ? C.pink : C.accentText) : C.sub,
+        opacity: dragging ? 0.4 : 1,
+        boxShadow: over ? `0 0 0 2px ${C.accent} inset` : "none",
+      }}>
+      <span {...grip(id)} className="w-5 text-center shrink-0" style={{ color: C.gray, touchAction: "none", fontSize: 13 }}>⠿</span>
+      <span className="text-xs font-semibold">{children}</span>
+    </div>
   );
 };
 
-/* 날짜 이동 막대 — 지난 날짜에도 기록할 수 있다 */
+/* 문자열 목록(트러블 유형, 사용량 단계… 등) 전용 — 커피노트 원두 등록처럼
+   아래 입력창에서 추가하면 위에 작은 카드로 쌓이고, 탭하면 그 자리에서 수정·삭제한다. */
+const SimpleCardList = ({ list, onChange, placeholder, tone }) => {
+  const [openIdx, setOpenIdx] = useState(-1);
+  const [draftText, setDraftText] = useState("");
+  const [newText, setNewText] = useState("");
+  const items = list.map((t, i) => ({ id: `${i}:${t}`, text: t, i }));
+  const dragState = useDragReorder(items, (reordered) => onChange(reordered.map((x) => x.text)));
+
+  const openEdit = (i) => { setOpenIdx(i); setDraftText(list[i]); };
+  const saveEdit = () => {
+    if (!draftText.trim()) return;
+    const copy = [...list]; copy[openIdx] = draftText.trim(); onChange(copy); setOpenIdx(-1);
+  };
+  const removeEdit = () => { onChange(list.filter((_, i) => i !== openIdx)); setOpenIdx(-1); };
+
+  return (
+    <div>
+      <div className="flex flex-wrap gap-1.5 mb-2">
+        {items.map((it) => (
+          <DragCard key={it.id} id={it.id} dragState={dragState} tone={tone} active={openIdx === it.i}
+            onTap={() => setOpenIdx(openIdx === it.i ? -1 : it.i)}>{it.text}</DragCard>
+        ))}
+        {items.length === 0 && <div className="text-xs" style={{ color: C.sub }}>항목이 없어요. 아래에서 추가해 주세요.</div>}
+      </div>
+      {openIdx > -1 && (
+        <div className="flex items-center gap-1.5 mb-2 p-2 rounded-xl" style={{ background: C.graySoft }}>
+          <Input value={draftText} onChange={(e) => setDraftText(e.target.value)} className="flex-1 py-1.5!" />
+          <button onClick={saveEdit} className="px-3 py-1.5 rounded-lg text-xs font-bold shrink-0" style={{ background: C.accent, color: "#fff", border: "none" }}>저장</button>
+          <button onClick={removeEdit} className="px-3 py-1.5 rounded-lg text-xs font-bold shrink-0" style={{ background: C.redSoft, color: C.red, border: "none" }}>삭제</button>
+        </div>
+      )}
+      <div className="flex items-center gap-1.5">
+        <Input value={newText} onChange={(e) => setNewText(e.target.value)} placeholder={placeholder} className="flex-1 py-1.5!" />
+        <button onClick={() => { if (newText.trim()) { onChange(list.concat([newText.trim()])); setNewText(""); } }}
+          className="px-3 py-1.5 rounded-lg text-xs font-bold shrink-0" style={{ background: C.accentSoft, color: C.accentText, border: "none" }}>추가</button>
+      </div>
+    </div>
+  );
+};
+
+/* 객체 목록(주기 항목, 화장품, 디바이스, 근육, 괄사…) 전용 — 카드 줄 + 드래그 정렬은 같고,
+   열었을 때 보여줄 편집 폼만 사용하는 쪽에서 정해서 넘긴다. */
+const ObjectCardList = ({ items, openId, setOpenId, labelOf, toneOf, onReorder, renderEditor, addSlot }) => {
+  const dragState = useDragReorder(items, onReorder);
+  return (
+    <div>
+      <div className="flex flex-wrap gap-1.5 mb-2">
+        {items.map((it) => (
+          <DragCard key={it.id} id={it.id} dragState={dragState} active={openId === it.id} tone={toneOf ? toneOf(it) : undefined}
+            onTap={() => setOpenId(openId === it.id ? "" : it.id)}>{labelOf(it)}</DragCard>
+        ))}
+        {items.length === 0 && <div className="text-xs" style={{ color: C.sub }}>항목이 없어요. 아래에서 추가해 주세요.</div>}
+      </div>
+      {openId && items.some((it) => it.id === openId) && (
+        <div className="rounded-xl p-3 mb-2" style={{ background: C.graySoft }}>
+          {renderEditor(items.find((it) => it.id === openId))}
+        </div>
+      )}
+      {addSlot}
+    </div>
+  );
+};
+
+/* 날짜 이동 막대 — 지난 날짜에도 기록할 수 있다. 요란하지 않게 아주 얇게 */
 const DateBar = ({ date, setDate, isToday }) => (
-  <div className="flex items-center gap-2 mb-4 p-2 rounded-2xl" style={{ background: isToday ? C.card : C.accentSoft }}>
-    <button onClick={() => setDate(addDays(date, -1))} className="w-9 h-9 rounded-xl text-base font-extrabold shrink-0"
-      style={{ background: C.graySoft, color: C.accentText, border: "none" }}>‹</button>
-    <div className="flex-1 text-center min-w-0">
-      <div className="text-sm font-extrabold truncate" style={{ color: isToday ? C.ink : C.accentText }}>{prettyDate(date)}</div>
+  <div className="flex items-center gap-1 mb-4 px-1">
+    <button onClick={() => setDate(addDays(date, -1))} className="w-7 h-7 rounded-lg text-sm shrink-0"
+      style={{ background: "none", color: C.sub, border: "none" }}>‹</button>
+    <div className="flex-1 flex items-baseline justify-center gap-1.5 min-w-0">
+      <span className="text-sm font-bold truncate" style={{ color: isToday ? C.ink : C.accentText }}>{prettyDate(date)}</span>
       <input type="date" value={date} max={dkey()} onChange={(e) => e.target.value && setDate(e.target.value)}
-        className="text-xs mt-0.5" style={{ background: "none", border: "none", color: C.sub, outline: "none" }} />
+        className="text-xs" style={{ background: "none", border: "none", color: C.gray, outline: "none", width: 14, opacity: 0.6 }} />
     </div>
     <button onClick={() => setDate(addDays(date, 1))} disabled={isToday}
-      className="w-9 h-9 rounded-xl text-base font-extrabold shrink-0"
-      style={{ background: C.graySoft, color: C.accentText, border: "none", opacity: isToday ? 0.35 : 1 }}>›</button>
+      className="w-7 h-7 rounded-lg text-sm shrink-0" style={{ background: "none", color: C.sub, border: "none", opacity: isToday ? 0.3 : 1 }}>›</button>
     {!isToday && (
-      <button onClick={() => setDate(dkey())} className="px-3 h-9 rounded-xl text-xs font-bold shrink-0"
-        style={{ background: C.accent, color: "#fff", border: "none" }}>오늘</button>
+      <button onClick={() => setDate(dkey())} className="px-2.5 h-7 rounded-lg text-xs font-bold shrink-0"
+        style={{ background: C.accentSoft, color: C.accentText, border: "none" }}>오늘</button>
     )}
   </div>
 );
@@ -440,48 +537,37 @@ const shrink = (file, max = 520) => new Promise((res, rej) => {
 });
 
 /* ═══════ 홈 ═══════ */
-const Tile = ({ it, onDo }) => {
+/* 정보 표시용 카드 — 눌러서 완료 처리하는 기능은 없다.
+   기록은 각 탭(피부/바디)에서 직접 한다. 크기를 줄여서 한눈에 여러 개가 들어오게 했다. */
+const Tile = ({ it }) => {
   const tone = it.over ? C.red : it.due ? C.yellow : C.green;
-  const soft = it.over ? C.redSoft : it.due ? C.yellowSoft : C.greenSoft;
   const head = it.gap === null ? "처음" : it.over ? `+${it.gap - it.cycleDays + 1}일` : `D-${Math.max(0, it.left)}`;
   return (
-    <div className="rounded-3xl p-4" style={{ background: C.card }}>
-      <div className="flex items-center gap-1.5 mb-2">
-        <span className="text-base">{it.icon}</span>
-        <span className="w-2 h-2 rounded-full" style={{ background: tone }} />
-        <span className="text-xs font-semibold truncate flex-1" style={{ color: C.sub }}>{it.part}</span>
+    <div className="rounded-2xl p-3" style={{ background: C.card }}>
+      <div className="flex items-center gap-1.5 mb-1">
+        <span className="text-sm">{it.icon}</span>
+        <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: tone }} />
+        <span className="text-xs font-semibold truncate" style={{ color: C.sub }}>{it.part}</span>
       </div>
-      <div className="text-sm font-bold mb-1 leading-tight" style={{ color: C.ink, minHeight: 34 }}>{it.name}</div>
-      <div className="flex items-baseline gap-1.5 mb-2">
-        <span className="text-xl font-extrabold" style={{ color: tone }}>{head}</span>
-        <span className="text-xs" style={{ color: C.sub }}>{it.gap === null ? "기록 없음" : `${it.gap}일째`}</span>
+      <div className="text-xs font-bold mb-1.5 leading-tight truncate" style={{ color: C.ink }}>{it.name}</div>
+      <div className="flex items-baseline gap-1">
+        <span className="text-base font-extrabold" style={{ color: tone }}>{head}</span>
+        <span className="text-[10px]" style={{ color: C.sub }}>{it.gap === null ? "기록 없음" : `${it.gap}일째`}</span>
       </div>
-      <Bar pct={it.ratio} color={tone} />
-      <button onClick={() => onDo(it)} className="w-full mt-3 py-2 rounded-xl text-xs font-bold"
-        style={{ background: soft, color: tone, border: "none" }}>했어요 ✓</button>
     </div>
   );
 };
 
-/* 슬롯 하나짜리 상태 표시 — 현황판은 보여주기만 한다. 탭을 누른다고 값이 바뀌면 안 되고,
-   기록하려면 해당 탭으로 직접 이동해야 한다. */
-const SlotChip = ({ label, done, extra }) => (
-  <span className="px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5"
-    style={{ background: done ? C.greenSoft : C.graySoft, color: done ? C.green : C.sub }}>
-    <span>{done ? "●" : "○"}</span>{label}{extra ? <span style={{ opacity: 0.75 }}>{extra}</span> : null}
-  </span>
-);
-
-/* 가로 스크롤 카드 줄 — 두 장만 보이고 옆으로 밀어 더 본다 */
+/* 가로 스크롤 카드 줄 — 세 장씩 보이고 옆으로 밀어 더 본다 */
 const HScroll = ({ children }) => (
-  <div className="flex gap-3 overflow-x-auto pb-1 -mx-4 px-4" style={{ scrollSnapType: "x mandatory", WebkitOverflowScrolling: "touch" }}>
+  <div className="flex gap-2 overflow-x-auto pb-1 -mx-4 px-4" style={{ scrollSnapType: "x mandatory", WebkitOverflowScrolling: "touch" }}>
     {React.Children.map(children, (c) => (
-      <div className="shrink-0" style={{ width: "calc(50% - 6px)", scrollSnapAlign: "start" }}>{c}</div>
+      <div className="shrink-0" style={{ width: "calc(33.33% - 6px)", scrollSnapAlign: "start" }}>{c}</div>
     ))}
   </div>
 );
 
-function HomeTab({ state, setState, day, setDay, progress, board, doBoard, bestPattern, causeLabel, tierOf, tierMsg, setTab, todayPhase, alerts, testInfo, productInfo, fetchWeather, wxBusy, wxErr, isToday }) {
+function HomeTab({ state, setState, day, setDay, board, bestPattern, causeLabel, tierOf, tierMsg, setTab, todayPhase, alerts, testInfo, fetchWeather, wxBusy, wxErr, isToday }) {
   const c = day.common || {};
   const setCommon = (p) => setDay({ common: { ...c, ...p } });
   const due = board.filter((b) => b.due), soon = board.filter((b) => !b.due);
@@ -490,47 +576,6 @@ function HomeTab({ state, setState, day, setDay, progress, board, doBoard, bestP
 
   return (
     <div className="space-y-4">
-      {/* ── 오늘 진행: 퍼센트 대신 "무엇을 했고 무엇이 남았나" ── */}
-      <Card>
-        <SectionTitle right={<Badge tone={progress.allDone ? "green" : "accent"}>{progress.doneCount}/{progress.totalCount}</Badge>}>
-          🗒️ {isToday ? "오늘" : "이 날"} 기록 현황
-        </SectionTitle>
-
-        <div className="mb-3">
-          <div className="text-xs font-semibold mb-1.5" style={{ color: C.sub }}>✨ 피부 · 세안/화장품</div>
-          <div className="flex gap-1.5 flex-wrap">
-            {progress.skin.map((s) => <SlotChip key={s.slot} label={s.slot} done={s.done} />)}
-            <SlotChip label="상태 확인" done={progress.skinResult} />
-          </div>
-        </div>
-
-        <div className="mb-3">
-          <div className="text-xs font-semibold mb-1.5" style={{ color: C.sub }}>🍽️ 식사</div>
-          <div className="flex gap-1.5 flex-wrap">
-            {progress.meal.map((s) => <SlotChip key={s.slot} label={s.slot} done={s.done} />)}
-            {progress.snacks > 0 && <SlotChip label="간식" done extra={`${progress.snacks}`} />}
-          </div>
-        </div>
-
-        <div className="mb-3">
-          <div className="text-xs font-semibold mb-1.5" style={{ color: C.sub }}>💪 바디 · 하고 싶은 날만</div>
-          <div className="flex gap-1.5 flex-wrap items-center">
-            <SlotChip label="케어" done={progress.body.done} extra={progress.body.n ? `${progress.body.n}건` : ""} />
-            {progress.body.dueLeft > 0 && <span className="text-xs" style={{ color: C.sub }}>주기 도래 {progress.body.dueLeft}곳 남음</span>}
-          </div>
-        </div>
-
-        <div>
-          <div className="text-xs font-semibold mb-1.5" style={{ color: C.sub }}>❤️ 컨디션</div>
-          <div className="flex gap-1.5 flex-wrap">
-            <SlotChip label="수면" done={!!c.sleep} />
-            <SlotChip label="스트레스" done={!!c.stress} />
-            <SlotChip label="물" done={(c.water || 0) >= state.settings.waterGoal} extra={`${c.water || 0}/${state.settings.waterGoal}`} />
-          </div>
-        </div>
-      </Card>
-
-      {/* ── 식사 요약: 케어와 섞이지 않게 따로 ── */}
       {meals.length > 0 && (
         <Card style={{ borderLeft: `4px solid ${C.green}` }}>
           <SectionTitle right={<Badge tone="green">{meals.length}끼</Badge>}>🍽️ {isToday ? "오늘" : "이 날"} 식사</SectionTitle>
@@ -554,7 +599,7 @@ function HomeTab({ state, setState, day, setDay, progress, board, doBoard, bestP
       </div>
       {due.length === 0
         ? <Card><div className="text-sm" style={{ color: C.sub }}>다 챙겼어요! 오늘은 여유롭네요 ✨</div></Card>
-        : <HScroll>{due.map((it) => <Tile key={it.key} it={it} onDo={doBoard} />)}</HScroll>}
+        : <HScroll>{due.map((it) => <Tile key={it.key} it={it} />)}</HScroll>}
 
       <div className="flex items-center justify-between px-1 pt-1">
         <div className="text-base font-extrabold" style={{ color: C.ink }}>🗓️ 다가오는 항목</div>
@@ -562,11 +607,11 @@ function HomeTab({ state, setState, day, setDay, progress, board, doBoard, bestP
       </div>
       {soon.length === 0
         ? <Card><div className="text-sm" style={{ color: C.sub }}>표시할 항목이 없어요.</div></Card>
-        : <HScroll>{soon.map((it) => <Tile key={it.key} it={it} onDo={doBoard} />)}</HScroll>}
+        : <HScroll>{soon.map((it) => <Tile key={it.key} it={it} />)}</HScroll>}
 
-      {(alerts.testing.length > 0 || alerts.stock.length > 0 || alerts.pao.length > 0) && (
+      {alerts.testing.length > 0 && (
         <Card style={{ borderLeft: `4px solid ${C.yellow}` }}>
-          <SectionTitle>🧪 제품 관리</SectionTitle>
+          <SectionTitle>🧪 테스트 중인 제품</SectionTitle>
           {alerts.testing.map((p) => {
             const t = testInfo(p);
             return (
@@ -580,12 +625,6 @@ function HomeTab({ state, setState, day, setDay, progress, board, doBoard, bestP
               </div>
             );
           })}
-          {alerts.stock.map((p) => (
-            <div key={p.id} className="text-sm mb-1" style={{ color: C.ink }}>📦 <b>{p.name}</b> 곧 다 써요 (약 {productInfo(p).left}회 남음)</div>
-          ))}
-          {alerts.pao.map((p) => (
-            <div key={p.id} className="text-sm mb-1" style={{ color: C.red }}>⚠️ <b>{p.name}</b> 개봉 후 {Math.round(productInfo(p).openedMonths)}개월 — 권장 {p.pao}개월 지남</div>
-          ))}
         </Card>
       )}
 
@@ -617,7 +656,7 @@ function HomeTab({ state, setState, day, setDay, progress, board, doBoard, bestP
           </div>
           <div className="flex gap-1.5">
             <Chip onClick={() => setCommon({ water: Math.max(0, (c.water || 0) - 1) })}>−1</Chip>
-            <Chip active onClick={() => { setCommon({ water: (c.water || 0) + 1 }); }}>+1잔</Chip>
+            <Chip active onClick={() => setCommon({ water: (c.water || 0) + 1 })}>+1잔</Chip>
           </div>
         </div>
         <div className="pt-3" style={{ borderTop: `1px solid ${C.line}` }}>
@@ -639,7 +678,6 @@ function HomeTab({ state, setState, day, setDay, progress, board, doBoard, bestP
         </div>
         <div className="text-xs p-3 rounded-xl" style={{ background: C.graySoft, color: C.sub }}>
           HealthKit은 iOS 앱에만 열려 있는 기능이라 웹 페이지에는 애초에 권한 창 자체가 뜨지 않아요.
-          실제로 연동하려면 앱스토어에 올리는 네이티브 앱으로 다시 만들어야 해요.
           지금은 건강 앱을 열어서 숫자를 확인한 뒤, 위 수면 칸에 그대로 옮겨 적는 게 제일 가까운 방법이에요.
         </div>
       </Card>
@@ -661,33 +699,257 @@ function HomeTab({ state, setState, day, setDay, progress, board, doBoard, bestP
     </div>
   );
 }
+
 /* ═══════ 피부 ═══════
-   세안 강도·피부 상태는 "탭 = 확정"이 아니라 초안을 만들고 저장 버튼을 눌러야 기록된다.
-   날짜/슬롯이 바뀌면 아래 두 카드는 key 로 통째로 다시 마운트돼서, 저장 안 한 초안은
-   자연히 버려지고 그 날짜·슬롯에 실제로 저장된 값만 다시 보여준다. */
-const WashStrengthCard = ({ zones, initial, onSave }) => {
-  const [draft, setDraft] = useState(initial || {});
-  const dirty = JSON.stringify(draft) !== JSON.stringify(initial || {});
-  const cycle = (name) => setDraft((d) => ({ ...d, [name]: WASH_LV[(WASH_LV.indexOf(d[name]) + 1) % WASH_LV.length] }));
+   슬롯(아침/저녁) 하나를 통째로 초안으로 만들고, "저장하기" 한 번으로 세안·화장품·디바이스를
+   같이 확정한다. 화장품 하나 누른다고 바로 기록되지 않는다 — 전부 고른 다음에 저장한다. */
+
+/* 루틴 — 이 탭 안에서 등록·수정한다(설정 탭이 아니라). 톱니바�퀴를 누르면 관리 패널이 펼쳐진다. */
+function RoutinePanel({ presets, setState, slot, products, devices, onLoad }) {
+  const [gearOpen, setGearOpen] = useState(false);
+  const [editId, setEditId] = useState("");
+  const [draft, setDraft] = useState(null);
+  const list = presets.filter((p) => p.slot === slot);
+  const cleansers = products.filter((p) => p.type === "cleanser");
+  const cosmetics = products.filter((p) => p.type === "cosmetic" || p.type === "gel");
+
+  const startNew = () => { setEditId("new"); setDraft({ name: "", cleanserIds: [], cosmeticIds: [], deviceIds: [] }); };
+  const startEdit = (p) => { setEditId(p.id); setDraft({ name: p.name, cleanserIds: p.cleanserIds, cosmeticIds: p.cosmeticIds, deviceIds: p.deviceIds }); };
+  const cancel = () => { setEditId(""); setDraft(null); };
+  const save = () => {
+    if (!draft.name.trim()) return;
+    if (editId === "new") {
+      setState((s) => ({ ...s, presets: s.presets.concat([{ id: uid(), name: draft.name.trim(), slot, cleanserIds: draft.cleanserIds, cosmeticIds: draft.cosmeticIds, deviceIds: draft.deviceIds }]) }));
+    } else {
+      setState((s) => ({ ...s, presets: s.presets.map((p) => p.id === editId ? { ...p, name: draft.name.trim(), cleanserIds: draft.cleanserIds, cosmeticIds: draft.cosmeticIds, deviceIds: draft.deviceIds } : p) }));
+    }
+    cancel();
+  };
+  const remove = () => { setState((s) => ({ ...s, presets: s.presets.filter((p) => p.id !== editId) })); cancel(); };
+  const toggleIn = (key, id) => setDraft((d) => ({ ...d, [key]: d[key].includes(id) ? d[key].filter((x) => x !== id) : d[key].concat(id) }));
+
   return (
-    <Field label="부위별 세정 강도 · 탭해서 바꾸고 저장">
-      <div className="grid grid-cols-4 gap-2 mb-2">
-        {zones.map((z) => {
-          const v = draft[z.name];
-          return (
-            <button key={z.id} onClick={() => cycle(z.name)} className="rounded-2xl py-3 text-center" style={{ background: v ? C.accentSoft : C.graySoft, border: "none" }}>
-              <div className="text-sm font-bold" style={{ color: v ? C.accentText : C.sub }}>{z.name}</div>
-              <div className="text-xs mt-0.5" style={{ color: v ? C.accentText : C.gray }}>{v || "미입력"}</div>
-            </button>
-          );
-        })}
+    <Card>
+      <div className="flex items-center gap-1.5 mb-2">
+        <div className="text-xs font-semibold flex-1" style={{ color: C.sub }}>🧴 {slot} 루틴 · 눌러서 아래 칸에 불러오기</div>
+        <button onClick={() => setGearOpen((v) => !v)} className="w-7 h-7 rounded-lg text-sm shrink-0"
+          style={{ background: gearOpen ? C.accent : C.graySoft, color: gearOpen ? "#fff" : C.sub, border: "none" }}>⚙️</button>
       </div>
-      <Btn kind={dirty ? "primary" : "ghost"} className="w-full py-2! text-xs" disabled={!dirty} onClick={() => onSave(draft)}>
-        {dirty ? "저장" : "저장됨"}
-      </Btn>
-    </Field>
+      <div className="flex flex-wrap gap-1.5">
+        {list.length === 0 && <div className="text-xs" style={{ color: C.sub }}>등록된 루틴이 없어요. 톱니바퀴를 눌러 만들어 보세요.</div>}
+        {list.map((p) => <Chip key={p.id} onClick={() => onLoad(p)}>{p.name}</Chip>)}
+      </div>
+
+      {gearOpen && (
+        <div className="mt-3 pt-3" style={{ borderTop: `1px solid ${C.line}` }}>
+          <div className="flex flex-wrap gap-1.5 mb-2">
+            {list.map((p) => (
+              <Chip key={p.id} tone="pink" active={editId === p.id} onClick={() => editId === p.id ? cancel() : startEdit(p)}>{p.name}</Chip>
+            ))}
+            <button onClick={startNew} className="px-2.5 py-2 rounded-xl text-sm font-semibold" style={{ background: C.accentSoft, color: C.accentText, border: "none" }}>+ 새 루틴</button>
+          </div>
+          {editId && draft && (
+            <div className="rounded-xl p-3" style={{ background: C.graySoft }}>
+              <Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="루틴 이름" className="w-full mb-2" />
+              {cleansers.length > 0 && (
+                <Field label="세안">
+                  <div className="flex flex-wrap gap-1.5">
+                    {cleansers.map((p) => <Chip key={p.id} dense active={draft.cleanserIds.includes(p.id)} onClick={() => toggleIn("cleanserIds", p.id)}>{p.name}</Chip>)}
+                  </div>
+                </Field>
+              )}
+              <Field label="화장품">
+                <div className="flex flex-wrap gap-1.5">
+                  {cosmetics.map((p) => <Chip key={p.id} dense active={draft.cosmeticIds.includes(p.id)} onClick={() => toggleIn("cosmeticIds", p.id)}>{p.name}</Chip>)}
+                </div>
+              </Field>
+              {devices.length > 0 && (
+                <Field label="디바이스">
+                  <div className="flex flex-wrap gap-1.5">
+                    {devices.map((d) => <Chip key={d.id} dense active={draft.deviceIds.includes(d.id)} onClick={() => toggleIn("deviceIds", d.id)}>{d.icon} {d.name}</Chip>)}
+                  </div>
+                </Field>
+              )}
+              <div className="flex gap-2 mt-1">
+                {editId !== "new" && <Btn kind="danger" className="px-4 py-2! text-xs" onClick={remove}>삭제</Btn>}
+                <Btn className="flex-1 py-2! text-xs" onClick={save}>{editId === "new" ? "등록" : "저장"}</Btn>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
   );
-};
+}
+
+function SkinSlotEditor({ date, slot, day, setDay, state, setState, flash }) {
+  const skin = day.skin || {};
+  const cleansersAll = state.products.filter((p) => p.type === "cleanser");
+  const cosmeticsAll = state.products.filter((p) => p.type === "cosmetic" || p.type === "gel");
+  const absorbDevices = state.devices.filter((d) => d.kind === "absorb");
+  const wipeDevices = state.devices.filter((d) => d.kind === "wipe");
+
+  const wash = washOf(day, slot) || { cleansers: [], zones: {} };
+  const cosmetics = cosmeticsOf(day, slot);
+  const devs = deviceUsesOf(day, slot);
+  const sig = JSON.stringify([wash, cosmetics, devs]);
+
+  const initial = useMemo(() => {
+    const first = cosmetics[0];
+    return {
+      cleanserIds: wash.cleansers || [], washZones: wash.zones || {},
+      cosmeticIds: cosmetics.map((a) => a.productId),
+      amount: first?.amount || "보통", method: first?.method || "손", feels: first?.feels || [],
+      absorbDeviceIds: first?.absorbDeviceIds || [],
+      wipeDeviceIds: devs.map((a) => a.deviceId),
+      wipeWithCosmeticIds: devs[0]?.withCosmeticIds || [],
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sig]);
+
+  const [draft, setDraft] = useState(initial);
+  useEffect(() => { setDraft(initial); }, [initial]);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+
+  const toggle = (key, id) => setDraft((d) => ({ ...d, [key]: d[key].includes(id) ? d[key].filter((x) => x !== id) : d[key].concat(id) }));
+  const loadPreset = (p) => {
+    const absorb = p.deviceIds.filter((id) => absorbDevices.some((d) => d.id === id));
+    const wipe = p.deviceIds.filter((id) => wipeDevices.some((d) => d.id === id));
+    setDraft((d) => ({ ...d, cleanserIds: p.cleanserIds, cosmeticIds: p.cosmeticIds, absorbDeviceIds: absorb, wipeDeviceIds: wipe, wipeWithCosmeticIds: p.cosmeticIds }));
+    flash(`${p.name} 불러옴 · 확인하고 저장하세요`);
+  };
+  const cycleWashZone = (name) => setDraft((d) => ({ ...d, washZones: { ...d.washZones, [name]: WASH_LV[(WASH_LV.indexOf(d.washZones[name]) + 1) % WASH_LV.length] } }));
+
+  const save = () => {
+    const others = (skin.applied || []).filter((a) => a.slot !== slot);
+    const cosmeticEntries = draft.cosmeticIds.map((pid) => ({
+      id: uid(), kind: "cosmetic", productId: pid, slot, amount: draft.amount, method: draft.method, feels: draft.feels, absorbDeviceIds: draft.absorbDeviceIds, t: nowHM(),
+    }));
+    const deviceEntries = draft.wipeDeviceIds.map((did) => ({
+      id: uid(), kind: "device", deviceId: did, slot, withCosmeticIds: draft.wipeWithCosmeticIds, t: nowHM(),
+    }));
+    setDay({ skin: { ...skin, wash: { ...(skin.wash || {}), [slot]: { cleansers: draft.cleanserIds, zones: draft.washZones } }, applied: [...others, ...cosmeticEntries, ...deviceEntries] } });
+    const usedDeviceIds = new Set([...draft.absorbDeviceIds, ...draft.wipeDeviceIds]);
+    if (usedDeviceIds.size) setState((s) => ({ ...s, devices: s.devices.map((dv) => usedDeviceIds.has(dv.id) ? { ...dv, lastUsed: date } : dv) }));
+    flash(`${slot} 기록 저장됨 ✓`);
+  };
+
+  const nameOfLocal = (id) => {
+    const p = state.products.find((x) => x.id === id); if (p) return `${p.brand ? p.brand + " " : ""}${p.name}`;
+    const d = state.devices.find((x) => x.id === id); return d ? d.name : "항목";
+  };
+  const deleteSavedCleanser = (id) => setDay({ skin: { ...skin, wash: { ...(skin.wash || {}), [slot]: { ...wash, cleansers: (wash.cleansers || []).filter((x) => x !== id) } } } });
+  const deleteSavedApplied = (id) => setDay({ skin: { ...skin, applied: (skin.applied || []).filter((x) => x.id !== id) } });
+
+  return (
+    <>
+      <RoutinePanel presets={state.presets} setState={setState} slot={slot} products={state.products} devices={state.devices} onLoad={loadPreset} />
+
+      <Card>
+        <SectionTitle right={<Badge tone="accent">① 세안</Badge>}>{slot} 세안</SectionTitle>
+        <Field label="클렌징 제품">
+          {cleansersAll.length === 0 && <div className="text-xs mb-2" style={{ color: C.sub }}>설정 → 내 화장품에서 클렌징을 등록해 주세요.</div>}
+          <div className="flex flex-wrap gap-1.5">
+            {cleansersAll.map((p) => (
+              <Chip key={p.id} active={draft.cleanserIds.includes(p.id)} onClick={() => toggle("cleanserIds", p.id)}>{p.brand ? `${p.brand} ` : ""}{p.name}</Chip>
+            ))}
+          </div>
+        </Field>
+        <Field label="부위별 세정 강도 · 탭해서 바꾸기">
+          <div className="grid grid-cols-4 gap-2">
+            {state.zones.map((z) => {
+              const v = draft.washZones[z.name];
+              return (
+                <button key={z.id} onClick={() => cycleWashZone(z.name)} className="rounded-2xl py-3 text-center" style={{ background: v ? C.accentSoft : C.graySoft, border: "none" }}>
+                  <div className="text-sm font-bold" style={{ color: v ? C.accentText : C.sub }}>{z.name}</div>
+                  <div className="text-xs mt-0.5" style={{ color: v ? C.accentText : C.gray }}>{v || "미입력"}</div>
+                </button>
+              );
+            })}
+          </div>
+        </Field>
+      </Card>
+
+      <Card>
+        <SectionTitle right={<Badge tone="accent">② 화장품</Badge>}>{slot} 화장품</SectionTitle>
+        <Field label="바른 화장품 · 여러 개 선택 가능">
+          <div className="flex flex-wrap gap-1.5">
+            {cosmeticsAll.map((p) => (
+              <Chip key={p.id} active={draft.cosmeticIds.includes(p.id)} tone={p.verdict === "안맞음" ? "warn" : undefined}
+                onClick={() => toggle("cosmeticIds", p.id)}>{p.brand ? `${p.brand} ` : ""}{p.name}{p.verdict === "안맞음" ? " ⚠" : ""}</Chip>
+            ))}
+          </div>
+        </Field>
+        {draft.cosmeticIds.length > 0 && (
+          <>
+            <Field label="양"><div className="flex gap-1.5">{state.amounts.map((a) => <Chip key={a} active={draft.amount === a} onClick={() => setDraft({ ...draft, amount: a })}>{a}</Chip>)}</div></Field>
+            <Field label="방법"><div className="flex gap-1.5 flex-wrap">{state.methods.map((m) => <Chip key={m} active={draft.method === m} onClick={() => setDraft({ ...draft, method: m })}>{m}</Chip>)}</div></Field>
+            <Field label="느낌">
+              <div className="flex gap-1.5 flex-wrap">
+                {state.feels.map((f) => (
+                  <Chip key={f} active={draft.feels.includes(f)} tone={["따가움", "화끈거림"].includes(f) ? "warn" : undefined} onClick={() => toggle("feels", f)}>{f}</Chip>
+                ))}
+              </div>
+            </Field>
+            {absorbDevices.length > 0 && (
+              <Field label="흡수 디바이스 · 이 화장품들을 흡수시키는 데 쓴 기기">
+                <div className="flex flex-wrap gap-1.5">
+                  {absorbDevices.map((d) => <Chip key={d.id} active={draft.absorbDeviceIds.includes(d.id)} onClick={() => toggle("absorbDeviceIds", d.id)}>{d.icon} {d.name}</Chip>)}
+                </div>
+              </Field>
+            )}
+          </>
+        )}
+      </Card>
+
+      {wipeDevices.length > 0 && (
+        <Card>
+          <SectionTitle right={<Badge tone="accent">③ 디바이스</Badge>}>{slot} 디바이스</SectionTitle>
+          <Field label="닦아내는 디바이스">
+            <div className="flex flex-wrap gap-1.5">
+              {wipeDevices.map((d) => <Chip key={d.id} active={draft.wipeDeviceIds.includes(d.id)} onClick={() => toggle("wipeDeviceIds", d.id)}>{d.icon} {d.name}</Chip>)}
+            </div>
+          </Field>
+          {draft.wipeDeviceIds.length > 0 && cosmeticsAll.length > 0 && (
+            <Field label="함께 쓴 화장품">
+              <div className="flex flex-wrap gap-1.5">
+                {(draft.cosmeticIds.length ? cosmeticsAll.filter((p) => draft.cosmeticIds.includes(p.id)) : cosmeticsAll).map((p) => (
+                  <Chip key={p.id} active={draft.wipeWithCosmeticIds.includes(p.id)} onClick={() => toggle("wipeWithCosmeticIds", p.id)}>{p.name}</Chip>
+                ))}
+              </div>
+            </Field>
+          )}
+        </Card>
+      )}
+
+      <Btn className="w-full" disabled={!dirty} onClick={save}>{dirty ? `${slot} 기록 저장하기` : "저장됨 ✓"}</Btn>
+
+      {(wash.cleansers?.length > 0 || cosmetics.length > 0 || devs.length > 0) && (
+        <Card>
+          <SectionTitle>🗂️ {slot}에 저장된 기록 <span className="text-xs font-normal" style={{ color: C.sub }}>· 바로 삭제 가능</span></SectionTitle>
+          {(wash.cleansers || []).map((id) => (
+            <div key={id} className="flex items-center gap-2 text-sm mb-1.5">
+              <span>🫧</span><span className="flex-1" style={{ color: C.ink }}>{nameOfLocal(id)}</span>
+              <button onClick={() => deleteSavedCleanser(id)} className="text-xs" style={{ background: "none", border: "none", color: C.red }}>삭제</button>
+            </div>
+          ))}
+          {cosmetics.map((a) => (
+            <div key={a.id} className="flex items-center gap-2 text-sm mb-1.5">
+              <span>💧</span><span className="flex-1" style={{ color: C.ink }}>{nameOfLocal(a.productId)} <span className="text-xs" style={{ color: C.sub }}>{a.amount}/{a.method}</span></span>
+              <button onClick={() => deleteSavedApplied(a.id)} className="text-xs" style={{ background: "none", border: "none", color: C.red }}>삭제</button>
+            </div>
+          ))}
+          {devs.map((a) => (
+            <div key={a.id} className="flex items-center gap-2 text-sm mb-1.5">
+              <span>🔌</span><span className="flex-1" style={{ color: C.ink }}>{nameOfLocal(a.deviceId)}</span>
+              <button onClick={() => deleteSavedApplied(a.id)} className="text-xs" style={{ background: "none", border: "none", color: C.red }}>삭제</button>
+            </div>
+          ))}
+        </Card>
+      )}
+    </>
+  );
+}
 
 const SkinResultCard = ({ zones, acneTypes, initial, onSave }) => {
   const [draft, setDraft] = useState(initial || { zones: {}, subs: {}, types: {} });
@@ -761,94 +1023,15 @@ const SkinResultCard = ({ zones, acneTypes, initial, onSave }) => {
 };
 
 function SkinTab({ state, setState, day, setDay, flash, date }) {
-  const skin = day.skin || {};
   const [slot, setSlot] = useState("저녁");
-  const wash = washOf(day, slot) || { cleansers: [], zones: {} };
-  const setWashCleansers = (cleansers) => setDay({ skin: { ...skin, wash: { ...(skin.wash || {}), [slot]: { ...wash, cleansers } } } });
-  const saveWashZones = (zones) => { setDay({ skin: { ...skin, wash: { ...(skin.wash || {}), [slot]: { ...wash, zones } } } }); flash("세안 강도 저장됨"); };
+  const skin = day.skin || {};
   const saveSkinResult = (result) => { setDay({ skin: { ...skin, result } }); flash("피부 상태 저장됨"); };
-  const applied = appliedOf(day, slot);
-
-  const [pick, setPick] = useState(null);
-  const [form, setForm] = useState({ amount: "보통", method: "손", feels: [] });
-  const [editId, setEditId] = useState(null); // 수정 중인 기록 id
-  const [presetReview, setPresetReview] = useState(null); // { preset, checked: Set }
-
-  const cleansers = state.products.filter((p) => p.type === "cleanser");
-  const cosmetics = state.products.filter((p) => p.type === "cosmetic");
-  // 기기·시술(듀얼소닉 등)은 늘 화장품과 같이 쓰니까 같은 목록에서 고른다
-  const devices = state.cycles.filter((c) => c.part === "피부");
-  const pickable = [...cosmetics.map((p) => ({ id: p.id, label: `${p.brand ? p.brand + " " : ""}${p.name}`, warn: p.verdict === "안맞음", icon: "💧" })),
-    ...devices.map((c) => ({ id: c.id, label: c.name, warn: false, icon: c.icon || "⚡️", isDevice: true }))];
-
-  const startNewApply = (productId) => { setEditId(null); setPick(productId); setForm({ amount: "보통", method: "손", feels: [] }); };
-  const startEditApply = (a) => { setPick(a.productId); setEditId(a.id); setForm({ amount: a.amount, method: a.method, feels: a.feels || [] }); };
-  const saveApply = () => {
-    const all = skin.applied || [];
-    const isDevice = devices.some((c) => c.id === pick);
-    if (editId) {
-      setDay({ skin: { ...skin, applied: all.map((a) => a.id === editId ? { ...a, ...form } : a) } });
-      flash("수정됐어요");
-    } else {
-      setDay({ skin: { ...skin, applied: all.concat([{ id: uid(), productId: pick, slot, ...form, t: nowHM() }]) } });
-      if (isDevice) setState((s) => ({ ...s, cycles: s.cycles.map((c) => c.id === pick ? { ...c, lastDone: date } : c) }));
-      flash("기록 완료");
-    }
-    setPick(null); setEditId(null); setForm({ amount: "보통", method: "손", feels: [] });
-  };
-  const deleteApply = (id) => setDay({ skin: { ...skin, applied: (skin.applied || []).filter((a) => a.id !== id) } });
-
-  /* 프리셋 → 미리 체크된 목록을 보여주고, 검토 후 확정해야 실제 기록에 반영 */
-  const openPreset = (preset) => setPresetReview({ preset, checked: new Set(preset.items) });
-  const togglePresetItem = (pid) => setPresetReview((s) => {
-    const checked = new Set(s.checked);
-    checked.has(pid) ? checked.delete(pid) : checked.add(pid);
-    return { ...s, checked };
-  });
-  const confirmPreset = () => {
-    const items = [...presetReview.checked].map((pid) => ({ id: uid(), productId: pid, slot: presetReview.preset.slot, amount: "보통", method: "손", feels: [], t: nowHM() }));
-    setDay({ skin: { ...skin, applied: (skin.applied || []).concat(items) } });
-    flash(`${presetReview.preset.name} ${items.length}개 기록 ✨`);
-    setPresetReview(null);
-    setSlot(presetReview.preset.slot);
-  };
-
-  const nameOfLocal = (pid) => { const p = [...state.products, ...state.cycles].find((x) => x.id === pid); return p ? `${p.brand ? p.brand + " " : ""}${p.name}` : "항목"; };
 
   return (
     <div className="space-y-4">
-      {/* 프리셋 검토 오버레이 — 눌렀다고 바로 기록되지 않는다 */}
-      {presetReview && (
-        <Card style={{ border: `2px solid ${C.accent}` }}>
-          <SectionTitle right={<Badge tone="accent">{presetReview.preset.slot}</Badge>}>🧴 {presetReview.preset.name} · 검토</SectionTitle>
-          <div className="text-xs mb-3" style={{ color: C.sub }}>기록할 항목을 확인하고 필요하면 빼세요. 확정을 눌러야 실제로 기록돼요.</div>
-          <div className="space-y-1.5 mb-3">
-            {presetReview.preset.items.map((pid) => (
-              <button key={pid} onClick={() => togglePresetItem(pid)} className="w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-left"
-                style={{ background: presetReview.checked.has(pid) ? C.accentSoft : C.graySoft, border: "none" }}>
-                <span>{presetReview.checked.has(pid) ? "☑" : "☐"}</span>
-                <span className="text-sm font-semibold" style={{ color: presetReview.checked.has(pid) ? C.accentText : C.sub }}>{nameOfLocal(pid)}</span>
-              </button>
-            ))}
-          </div>
-          <div className="flex gap-2">
-            <Btn kind="ghost" className="flex-1" onClick={() => setPresetReview(null)}>취소</Btn>
-            <Btn className="flex-1" disabled={presetReview.checked.size === 0} onClick={confirmPreset}>확정 · {presetReview.checked.size}개 기록</Btn>
-          </div>
-        </Card>
-      )}
-
-      <Card>
-        <SectionTitle>🧴 루틴 프리셋 <span className="text-xs font-normal" style={{ color: C.sub }}>· 눌러서 검토 후 기록</span></SectionTitle>
-        <div className="flex flex-wrap gap-2">
-          {state.presets.map((r) => <Btn key={r.id} kind="soft" className="px-4" onClick={() => openPreset(r)}>{r.name} · {r.slot} ({r.items.length})</Btn>)}
-        </div>
-      </Card>
-
-      {/* 슬롯 선택 — 아침/저녁 세안·화장품을 분리해서 기록 */}
       <div className="flex gap-2">
         {SKIN_SLOTS.map((s) => (
-          <button key={s} onClick={() => { setSlot(s); setPick(null); setEditId(null); }} className="flex-1 py-3 rounded-2xl text-sm font-bold flex items-center justify-center gap-1.5"
+          <button key={s} onClick={() => setSlot(s)} className="flex-1 py-3 rounded-2xl text-sm font-bold flex items-center justify-center gap-1.5"
             style={{ background: slot === s ? C.accent : C.card, color: slot === s ? "#fff" : C.sub, border: "none" }}>
             {s === "아침" ? "🌤️" : "🌙"} {s}
             {skinSlotDone(day, s) && <span className="w-1.5 h-1.5 rounded-full" style={{ background: slot === s ? "#fff" : C.green }} />}
@@ -856,60 +1039,7 @@ function SkinTab({ state, setState, day, setDay, flash, date }) {
         ))}
       </div>
 
-      <Card>
-        <SectionTitle>① 🫧 {slot} 세안</SectionTitle>
-        <Field label="클렌징 제품 · 설정에 등록된 목록">
-          <div className="flex flex-wrap gap-1.5">
-            {cleansers.length === 0 && <div className="text-xs" style={{ color: C.sub }}>설정 → 내 화장품에서 클렌징을 등록해 주세요.</div>}
-            {cleansers.map((p) => {
-              const on = (wash.cleansers || []).includes(p.id);
-              return <Chip key={p.id} active={on} onClick={() => setWashCleansers(on ? (wash.cleansers || []).filter((x) => x !== p.id) : (wash.cleansers || []).concat(p.id))}>
-                {p.brand ? `${p.brand} ` : ""}{p.name}
-              </Chip>;
-            })}
-          </div>
-        </Field>
-        <WashStrengthCard key={`${date}-${slot}`} zones={state.zones} initial={wash.zones} onSave={saveWashZones} />
-      </Card>
-
-      <Card>
-        <SectionTitle>② 💧 {slot} 화장품 <span className="text-xs font-normal" style={{ color: C.sub }}>· 기기·시술도 여기서 같이</span></SectionTitle>
-        <div className="flex flex-wrap gap-1.5 mb-3">
-          {pickable.map((p) => (
-            <Chip key={p.id} active={pick === p.id} tone={p.warn ? "warn" : undefined} onClick={() => pick === p.id ? (setPick(null), setEditId(null)) : startNewApply(p.id)}>
-              {p.isDevice ? `${p.icon} ` : ""}{p.label}{p.warn ? " ⚠" : ""}
-            </Chip>
-          ))}
-        </div>
-        {pick && (
-          <div className="rounded-2xl p-3 mb-3" style={{ background: C.graySoft }}>
-            {editId && <div className="text-xs font-bold mb-2" style={{ color: C.accentText }}>✏️ 수정 중</div>}
-            <Field label="양"><div className="flex gap-1.5">{state.amounts.map((a) => <Chip key={a} active={form.amount === a} onClick={() => setForm({ ...form, amount: a })}>{a}</Chip>)}</div></Field>
-            <Field label="방법"><div className="flex gap-1.5 flex-wrap">{state.methods.map((m) => <Chip key={m} active={form.method === m} onClick={() => setForm({ ...form, method: m })}>{m}</Chip>)}</div></Field>
-            <Field label="느낌">
-              <div className="flex gap-1.5 flex-wrap">
-                {state.feels.map((f) => (
-                  <Chip key={f} active={form.feels.includes(f)} tone={["따가움", "화끈거림"].includes(f) ? "warn" : undefined}
-                    onClick={() => setForm({ ...form, feels: form.feels.includes(f) ? form.feels.filter((x) => x !== f) : form.feels.concat(f) })}>{f}</Chip>
-                ))}
-              </div>
-            </Field>
-            <div className="flex gap-2">
-              {editId && <Btn kind="danger" className="px-4" onClick={() => { deleteApply(editId); setPick(null); setEditId(null); flash("삭제됨"); }}>삭제</Btn>}
-              <Btn className="flex-1" onClick={saveApply}>{editId ? "수정 저장" : "기록하기"}</Btn>
-            </div>
-          </div>
-        )}
-        {applied.length === 0 ? <div className="text-sm" style={{ color: C.sub }}>{slot}에 아직 기록이 없어요.</div> : applied.map((a) => (
-          <button key={a.id} onClick={() => startEditApply(a)} className="w-full text-left text-sm mb-1 py-1.5 px-2 -mx-2 rounded-lg flex items-center gap-2"
-            style={{ background: editId === a.id ? C.accentSoft : "transparent", border: "none" }}>
-            <b style={{ color: C.ink }}>{a.t}</b>
-            <span className="flex-1" style={{ color: C.ink }}>{nameOfLocal(a.productId)}</span>
-            <span className="text-xs" style={{ color: C.sub }}>{a.amount} / {a.method}{(a.feels || []).length ? ` · ${a.feels.join(", ")}` : ""}</span>
-            <span className="text-xs" style={{ color: C.accentText }}>수정</span>
-          </button>
-        ))}
-      </Card>
+      <SkinSlotEditor key={`${date}-${slot}`} date={date} slot={slot} day={day} setDay={setDay} state={state} setState={setState} flash={flash} />
 
       <SkinResultCard key={date} zones={state.zones} acneTypes={state.acneTypes} initial={skin.result} onSave={saveSkinResult} />
     </div>
@@ -1122,11 +1252,9 @@ function GutTab({ state, setState, day, setDay, flash }) {
   const blank = () => Object.fromEntries(state.symptoms.map((k) => [k, 0]));
   const [symp, setSymp] = useState(blank);
 
-  /* 이름을 치는 즉시 태그를 추천한다 — 눌러야 나오는 버튼이 아니라 바로 옆에서 보여준다.
-     추천은 출발점일 뿐이고 전부 손으로 고칠 수 있다. */
   const onNameChange = (v) => {
     setMealName(v);
-    if (editId) return; // 수정 중엔 자동 추천으로 덮어쓰지 않는다
+    if (editId) return;
     if (!v.trim()) { setTags(null); setHits([]); return; }
     const g = guessTags(v);
     setTags(g.tags); setHits(g.hits);
@@ -1475,7 +1603,7 @@ function ReportTab({ state, setState, today, dailyReport, rangeReport, hypoStats
               <option value="">항목을 골라주세요</option>
               {itemOptions.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
             </select>
-            {itemId ? <MiniCalendar usedDates={usedDates} /> : <div className="text-sm" style={{ color: C.sub }}>화장품·클렌징·괄사·시술 중 하나를 고르면 달력에 쓴 날이 표시돼요.</div>}
+            {itemId ? <MiniCalendar usedDates={usedDates} /> : <div className="text-sm" style={{ color: C.sub }}>화장품·클렌징·디바이스·괄사 중 하나를 고르면 달력에 쓴 날이 표시돼요.</div>}
           </Card>
 
           <Card>
@@ -1541,38 +1669,49 @@ function ReportTab({ state, setState, today, dailyReport, rangeReport, hypoStats
   );
 }
 
-/* ═══════ 설정 ═══════ */
-function SettingsTab({ state, setState, causeOptions, flash, productInfo, testInfo, testingOther, startTest, exportJSON, exportCSV, resetAll }) {
-  const [openId, setOpenId] = useState("");
-  const [row, setRow] = useState("");
-  const [sortKey, setSortKey] = useState("");
+/* ═══════ 설정 ═══════
+   모든 목록은 같은 모양이다 — 작은 카드로 쌓이고, 손잡이(⠿)를 끌면 순서가 바뀌고,
+   탭하면 그 자리에서 바로 열려 수정·삭제한다. 새로 추가하는 칸은 항상 맨 아래, 작게. */
+function SettingsTab({ state, setState, causeOptions, flash, testInfo, testingOther, startTest, markCycleDone, exportJSON, exportCSV, resetAll }) {
+  const [openId, setOpenId] = useState("");     // 큰 묶음(Acc) 하나만 열림
+  const [editCycle, setEditCycle] = useState("");
+  const [editProduct, setEditProduct] = useState("");
+  const [editDevice, setEditDevice] = useState("");
+  const [editZone, setEditZone] = useState("");
+  const [editFaceTool, setEditFaceTool] = useState("");
+  const [editMuscle, setEditMuscle] = useState("");
+  const [editMove, setEditMove] = useState("");
+  const [editHyp, setEditHyp] = useState("");
+  const [addingCycle, setAddingCycle] = useState(false);
+  const [addingProduct, setAddingProduct] = useState(false);
+  const [addingDevice, setAddingDevice] = useState(false);
+  const [addingZone, setAddingZone] = useState(false);
+  const [addingFaceTool, setAddingFaceTool] = useState(false);
+  const [addingMuscle, setAddingMuscle] = useState(false);
+  const [addingMove, setAddingMove] = useState(false);
+  const [addingHyp, setAddingHyp] = useState(false);
+  const [addingAvoid, setAddingAvoid] = useState(false);
+
   const [nc, setNc] = useState({ name: "", part: "피부", cycleDays: 7, lead: 1 });
-  const [nm, setNm] = useState({ name: "", cycleDays: 3 });
-  const [nf, setNf] = useState({ name: "", target: "", cycleDays: 2, lead: 1 });
-  const [nz, setNz] = useState("");
-  const [nsub, setNsub] = useState("");
-  const [na, setNa] = useState("");
-  const [nMove, setNMove] = useState("");
   const [np, setNp] = useState({ type: "cosmetic", brand: "", name: "", ing: "" });
+  const [nd, setNd] = useState({ name: "", kind: "absorb", cycleDays: 7, lead: 1 });
+  const [nz, setNz] = useState("");
+  const [nf, setNf] = useState({ name: "", target: "", cycleDays: 2, lead: 1 });
+  const [nm, setNm] = useState({ name: "", cycleDays: 3 });
+  const [nMove, setNMove] = useState("");
+  const [na, setNa] = useState({ name: "", kind: "코메도제닉" });
   const [ingResult, setIngResult] = useState(null);
   const [hyp, setHyp] = useState({ cause: "", effect: "피부 트러블", lag: state.settings.defaultLag });
+
   const S = state.settings;
   const setS = (p) => setState((s) => ({ ...s, settings: { ...s.settings, ...p } }));
-  const tgl = (id) => setRow(row === id ? "" : id);
   const upd = (key, id, patch) => setState((s) => ({ ...s, [key]: s[key].map((x) => x.id === id ? { ...x, ...patch } : x) }));
-  const del = (key, id) => { setRow(""); setState((s) => ({ ...s, [key]: s[key].filter((x) => x.id !== id) })); };
-  const move = (key, id, dir) => setState((s) => {
-    const arr = [...s[key]]; const i = arr.findIndex((x) => x.id === id); const j = i + dir;
-    if (i < 0 || j < 0 || j >= arr.length) return s;
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-    return { ...s, [key]: arr };
-  });
-  const sortProps = (key, id) => ({
-    sorting: sortKey === key,
-    onLongPress: () => { setRow(""); setSortKey(key); },
-    onUp: () => move(key, id, -1),
-    onDown: () => move(key, id, 1),
-  });
+  const del = (key, id, closeFn) => { closeFn(""); setState((s) => ({ ...s, [key]: s[key].filter((x) => x.id !== id) })); };
+  const vTone = (v) => v === "맞음" ? "green" : v === "안맞음" ? "red" : "yellow";
+  const toggleMoveOnMuscle = (m, moveId) => {
+    const on = m.moveIds.includes(moveId);
+    upd("muscles", m.id, { moveIds: on ? m.moveIds.filter((x) => x !== moveId) : m.moveIds.concat(moveId) });
+  };
   const checkIng = () => {
     const list = np.ing.split(/[,、\n]/).map((x) => x.trim().replace(/\s/g, "")).filter(Boolean);
     const warns = [], goods = [];
@@ -1582,409 +1721,417 @@ function SettingsTab({ state, setState, causeOptions, flash, productInfo, testIn
     });
     setIngResult({ total: list.length, warns, goods });
   };
-  const vTone = (v) => v === "맞음" ? "green" : v === "안맞음" ? "red" : "yellow";
-  const toggleMoveOnMuscle = (m, moveId) => {
-    const on = m.moveIds.includes(moveId);
-    upd("muscles", m.id, { moveIds: on ? m.moveIds.filter((x) => x !== moveId) : m.moveIds.concat(moveId) });
-  };
 
   return (
     <div className="space-y-3">
       {/* 주기 항목 */}
-      <Acc id="cycles" openId={openId} setOpen={setOpenId} title="⏰ 주기 항목" desc={`${state.cycles.length}개 · 탭해서 수정 · 길게 눌러 정렬`}>
+      <Acc id="cycles" openId={openId} setOpen={setOpenId} title="⏰ 주기 항목" desc={`${state.cycles.length}개 · 손잡이를 끌어 순서 변경`}>
         <div className="flex items-center justify-between mb-3 p-3 rounded-2xl" style={{ background: C.accentSoft }}>
           <span className="text-xs font-bold" style={{ color: C.accentText }}>기본 알림 시점</span>
           <NumStep value={S.defaultLead ?? 1} min={0} unit="일 전" onChange={(v) => setS({ defaultLead: v })} />
         </div>
-        <SortBar active={sortKey === "cycles"} label="주기 항목" onDone={() => setSortKey("")} />
-        {state.cycles.map((c) => (
-          <Row key={c.id} icon={c.icon} title={c.name} sub={`${c.part} · 주기 ${c.cycleDays}일 · ${c.lead ?? S.defaultLead}일 전 알림`}
-            open={row === c.id} onToggle={() => tgl(c.id)} {...sortProps("cycles", c.id)}>
-            <Input value={c.name} onChange={(e) => upd("cycles", c.id, { name: e.target.value })} className="w-full mb-2" placeholder="이름" />
-            <div className="flex gap-1.5 mb-2">
-              {["피부", "바디", "얼굴", "이너"].map((p) => <Chip key={p} active={c.part === p} onClick={() => upd("cycles", c.id, { part: p })}>{p}</Chip>)}
+        <ObjectCardList
+          items={state.cycles} openId={editCycle} setOpenId={setEditCycle}
+          labelOf={(c) => `${c.icon} ${c.name}`}
+          onReorder={(arr) => setState((s) => ({ ...s, cycles: arr }))}
+          renderEditor={(c) => (
+            <>
+              <Input value={c.name} onChange={(e) => upd("cycles", c.id, { name: e.target.value })} className="w-full mb-2" placeholder="이름" />
+              <Field label="영역"><div className="flex gap-1.5">{["피부", "바디", "얼굴", "이너"].map((p) => <Chip key={p} dense active={c.part === p} onClick={() => upd("cycles", c.id, { part: p })}>{p}</Chip>)}</div></Field>
+              <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>권장주기</span><NumStep value={c.cycleDays} unit="일" onChange={(v) => upd("cycles", c.id, { cycleDays: v })} /></div>
+              <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>⏰ 며칠 전부터</span><NumStep value={c.lead ?? S.defaultLead ?? 1} min={0} unit="일 전" onChange={(v) => upd("cycles", c.id, { lead: v })} /></div>
+              <IconPick cur={c.icon} onPick={(ic) => upd("cycles", c.id, { icon: ic })} />
+              <div className="flex gap-2">
+                <Btn kind="soft" className="flex-1 py-2! text-xs" onClick={() => markCycleDone(c.id)}>오늘 했음</Btn>
+                <Btn kind="ghost" className="flex-1 py-2! text-xs" onClick={() => upd("cycles", c.id, { lastDone: null })}>기록 초기화</Btn>
+                <Btn kind="danger" className="flex-1 py-2! text-xs" onClick={() => del("cycles", c.id, setEditCycle)}>삭제</Btn>
+              </div>
+            </>
+          )}
+          addSlot={addingCycle ? (
+            <div className="rounded-xl p-3 mt-1" style={{ background: C.graySoft }}>
+              <Input value={nc.name} onChange={(e) => setNc({ ...nc, name: e.target.value })} placeholder="예: 두피 스케일링" className="w-full mb-2" />
+              <div className="flex gap-1.5 mb-2">{["피부", "바디", "얼굴", "이너"].map((p) => <Chip key={p} dense active={nc.part === p} onClick={() => setNc({ ...nc, part: p })}>{p}</Chip>)}</div>
+              <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>주기</span><NumStep value={nc.cycleDays} unit="일" onChange={(v) => setNc({ ...nc, cycleDays: v })} /></div>
+              <div className="flex gap-2">
+                <Btn kind="ghost" className="flex-1 py-2! text-xs" onClick={() => setAddingCycle(false)}>취소</Btn>
+                <Btn className="flex-1 py-2! text-xs" onClick={() => {
+                  if (!nc.name.trim()) return;
+                  setState((s) => ({ ...s, cycles: s.cycles.concat([{ id: uid(), ...nc, name: nc.name.trim(), icon: "✨", lastDone: null }]) }));
+                  setNc({ name: "", part: "피부", cycleDays: 7, lead: 1 }); setAddingCycle(false); flash("추가됨 ✨");
+                }}>추가하기</Btn>
+              </div>
             </div>
-            <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>권장주기</span>
-              <NumStep value={c.cycleDays} unit="일" onChange={(v) => upd("cycles", c.id, { cycleDays: v })} /></div>
-            <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>⏰ 며칠 전부터</span>
-              <NumStep value={c.lead ?? S.defaultLead ?? 1} min={0} unit="일 전" onChange={(v) => upd("cycles", c.id, { lead: v })} /></div>
-            <IconPick cur={c.icon} onPick={(ic) => upd("cycles", c.id, { icon: ic })} />
-            <div className="flex gap-2">
-              <Btn kind="ghost" className="flex-1 py-2! text-xs" onClick={() => upd("cycles", c.id, { lastDone: null })}>기록 초기화</Btn>
-              <Btn kind="danger" className="flex-1 py-2! text-xs" onClick={() => del("cycles", c.id)}>삭제</Btn>
-            </div>
-          </Row>
-        ))}
-        <Row icon="➕" title="항목 추가" open={row === "newC"} onToggle={() => tgl("newC")}>
-          <Input value={nc.name} onChange={(e) => setNc({ ...nc, name: e.target.value })} placeholder="예: 두피 스케일링" className="w-full mb-2" />
-          <div className="flex gap-1.5 mb-2">{["피부", "바디", "얼굴", "이너"].map((p) => <Chip key={p} active={nc.part === p} onClick={() => setNc({ ...nc, part: p })}>{p}</Chip>)}</div>
-          <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>주기</span><NumStep value={nc.cycleDays} unit="일" onChange={(v) => setNc({ ...nc, cycleDays: v })} /></div>
-          <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>⏰ 며칠 전부터</span><NumStep value={nc.lead} min={0} unit="일 전" onChange={(v) => setNc({ ...nc, lead: v })} /></div>
-          <Btn className="w-full" onClick={() => {
-            if (!nc.name.trim()) return;
-            setState((s) => ({ ...s, cycles: s.cycles.concat([{ id: uid(), ...nc, name: nc.name.trim(), icon: "✨", lastDone: null }]) }));
-            setNc({ name: "", part: "피부", cycleDays: 7, lead: 1 }); setRow(""); flash("추가됨 ✨");
-          }}>추가하기</Btn>
-        </Row>
+          ) : <button onClick={() => setAddingCycle(true)} className="mt-1 px-3 py-2 rounded-xl text-xs font-bold" style={{ background: C.accentSoft, color: C.accentText, border: "none" }}>+ 항목 추가</button>}
+        />
       </Acc>
 
       {/* 내 화장품 */}
-      <Acc id="products" openId={openId} setOpen={setOpenId} title="🧴 내 화장품" desc={`${state.products.length}개 · 클렌징/화장품 · 길게 눌러 정렬`}>
-        <SortBar active={sortKey === "products"} label="제품" onDone={() => setSortKey("")} />
-        {state.products.map((p) => (
-          <Row key={p.id} icon={p.type === "cleanser" ? "🫧" : "💧"} title={`${p.brand ? p.brand + " · " : ""}${p.name}`}
-            sub={`${p.stage || "일상"} · ${p.ing ? `전성분 ${p.ing.split(",").length}개` : "전성분 미등록"}`}
-            right={<Badge tone={p.stage === "테스트중" ? "accent" : vTone(p.verdict)}>{p.stage === "테스트중" ? "🧪" : p.verdict}</Badge>}
-            open={row === p.id} onToggle={() => tgl(p.id)} {...sortProps("products", p.id)}>
-            <Input value={p.brand} onChange={(e) => upd("products", p.id, { brand: e.target.value })} placeholder="브랜드" className="w-full mb-2" />
-            <Input value={p.name} onChange={(e) => upd("products", p.id, { name: e.target.value })} placeholder="상품명" className="w-full mb-2" />
-            <textarea value={p.ing} onChange={(e) => upd("products", p.id, { ing: e.target.value })} rows={3} placeholder="전성분"
-              className="w-full px-3 py-2 rounded-xl text-sm mb-2" style={{ background: C.card, border: `1px solid ${C.line}`, color: C.ink, outline: "none", resize: "none" }} />
-            <div className="flex gap-1.5 mb-2">
-              <Chip active={p.type === "cosmetic"} onClick={() => upd("products", p.id, { type: "cosmetic" })}>화장품</Chip>
-              <Chip active={p.type === "cleanser"} onClick={() => upd("products", p.id, { type: "cleanser" })}>클렌징</Chip>
-            </div>
-            <div className="flex gap-1.5 mb-2">
-              {VERDICTS.map((x) => <Chip key={x} active={p.verdict === x} tone={x === "안맞음" ? "warn" : undefined} onClick={() => upd("products", p.id, { verdict: x })}>{x}</Chip>)}
-            </div>
-
-            <div className="text-xs font-semibold mb-1.5" style={{ color: C.sub }}>사용 단계</div>
-            <div className="flex gap-1.5 mb-2 flex-wrap">
-              {STAGES.map((x) => (
-                <Chip key={x} active={(p.stage || "일상") === x} onClick={() => {
-                  if (x === "테스트중") {
-                    const other = testingOther(p.id);
-                    if (other && !window.confirm(`${other.name}을(를) 테스트 중이에요. 둘을 같이 시작하면 어느 쪽 때문인지 구분이 안 돼요. 그래도 시작할까요?`)) return;
-                    startTest(p); return;
-                  }
-                  upd("products", p.id, { stage: x, testStart: x === "테스트중" ? p.testStart : null });
-                }}>{x === "테스트중" ? "🧪 테스트중" : x}</Chip>
-              ))}
-            </div>
-            {(() => {
-              const t = testInfo(p);
-              if (!t) return null;
-              return (
-                <div className="rounded-xl p-3 mb-2" style={{ background: C.card }}>
-                  <div className="text-xs font-bold mb-1" style={{ color: C.accentText }}>테스트 {t.dayN}일차 / {TEST_DAYS}일</div>
-                  <div className="text-xs" style={{ color: C.sub }}>
-                    테스트 중 트러블 {t.during.n ? `${pctStr(t.during.rate)} (${t.during.n}일)` : "기록 부족"} · 직전 2주 {t.before.n ? `${pctStr(t.before.rate)} (${t.before.n}일)` : "기록 부족"}
-                  </div>
-                  {t.done && (
-                    <div className="flex gap-2 mt-2">
-                      <Btn kind="soft" className="flex-1 py-2! text-xs" onClick={() => upd("products", p.id, { stage: "일상", verdict: "맞음", testStart: null })}>일상으로 (맞음)</Btn>
-                      <Btn kind="danger" className="flex-1 py-2! text-xs" onClick={() => upd("products", p.id, { stage: "중단", verdict: "안맞음", testStart: null })}>중단 (안맞음)</Btn>
+      <Acc id="products" openId={openId} setOpen={setOpenId} title="🧴 내 화장품" desc={`${state.products.length}개 · 세안 / 기초 / 디바이스용 젤`}>
+        <ObjectCardList
+          items={state.products} openId={editProduct} setOpenId={setEditProduct}
+          labelOf={(p) => `${p.type === "cleanser" ? "🫧" : p.type === "gel" ? "🧴" : "💧"} ${p.brand ? p.brand + " " : ""}${p.name}`}
+          toneOf={(p) => p.stage === "테스트중" ? "pink" : undefined}
+          onReorder={(arr) => setState((s) => ({ ...s, products: arr }))}
+          renderEditor={(p) => (
+            <>
+              <Input value={p.brand} onChange={(e) => upd("products", p.id, { brand: e.target.value })} placeholder="브랜드" className="w-full mb-2" />
+              <Input value={p.name} onChange={(e) => upd("products", p.id, { name: e.target.value })} placeholder="상품명" className="w-full mb-2" />
+              <textarea value={p.ing} onChange={(e) => upd("products", p.id, { ing: e.target.value })} rows={2} placeholder="전성분"
+                className="w-full px-3 py-2 rounded-xl text-sm mb-2" style={{ background: C.card, border: `1px solid ${C.line}`, color: C.ink, outline: "none", resize: "none" }} />
+              <Field label="종류">
+                <div className="flex gap-1.5">{PRODUCT_TYPES.map(([v, l]) => <Chip key={v} dense active={p.type === v} onClick={() => upd("products", p.id, { type: v })}>{l}</Chip>)}</div>
+              </Field>
+              <Field label="판정">
+                <div className="flex gap-1.5">{VERDICTS.map((x) => <Chip key={x} dense active={p.verdict === x} tone={x === "안맞음" ? "warn" : undefined} onClick={() => upd("products", p.id, { verdict: x })}>{x}</Chip>)}</div>
+              </Field>
+              <Field label="사용 단계">
+                <div className="flex gap-1.5 flex-wrap">
+                  {STAGES.map((x) => (
+                    <Chip key={x} dense active={(p.stage || "일상") === x} onClick={() => {
+                      if (x === "테스트중") {
+                        const other = testingOther(p.id);
+                        if (other && !window.confirm(`${other.name}을(를) 테스트 중이에요. 둘을 같이 시작하면 어느 쪽 때문인지 구분이 안 돼요. 그래도 시작할까요?`)) return;
+                        startTest(p); return;
+                      }
+                      upd("products", p.id, { stage: x, testStart: x === "테스트중" ? p.testStart : null });
+                    }}>{x === "테스트중" ? "🧪 테스트중" : x}</Chip>
+                  ))}
+                </div>
+              </Field>
+              {(() => {
+                const t = testInfo(p);
+                if (!t) return null;
+                return (
+                  <div className="rounded-xl p-3 mb-2" style={{ background: C.card }}>
+                    <div className="text-xs font-bold mb-1" style={{ color: C.accentText }}>테스트 {t.dayN}일차 / {TEST_DAYS}일</div>
+                    <div className="text-xs" style={{ color: C.sub }}>
+                      테스트 중 트러블 {t.during.n ? `${pctStr(t.during.rate)} (${t.during.n}일)` : "기록 부족"} · 직전 2주 {t.before.n ? `${pctStr(t.before.rate)} (${t.before.n}일)` : "기록 부족"}
                     </div>
-                  )}
-                </div>
-              );
-            })()}
-
-            <div className="text-xs font-semibold mb-1.5" style={{ color: C.sub }}>개봉일 · 사용기한 · 잔량</div>
-            <input type="date" value={p.opened || ""} onChange={(e) => upd("products", p.id, { opened: e.target.value || null })}
-              className="w-full px-3 py-2.5 rounded-xl text-sm mb-2" style={{ background: C.card, border: `1px solid ${C.line}`, color: C.ink, outline: "none" }} />
-            <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>개봉 후 사용기한</span>
-              <NumStep value={p.pao || 6} unit="개월" onChange={(v) => upd("products", p.id, { pao: v })} /></div>
-            <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>예상 총 사용 횟수</span>
-              <NumStep value={p.totalUses || 60} unit="회" onChange={(v) => upd("products", p.id, { totalUses: v })} /></div>
-            {(() => {
-              const info = productInfo(p);
-              return (
-                <div className="mb-2">
-                  <div className="flex items-center justify-between text-xs mb-1">
-                    <span style={{ color: C.sub }}>{info.used}회 사용 · 약 {info.left}회 남음</span>
-                    {info.paoOver && <Badge tone="red">사용기한 지남</Badge>}
+                    {t.done && (
+                      <div className="flex gap-2 mt-2">
+                        <Btn kind="soft" className="flex-1 py-2! text-xs" onClick={() => upd("products", p.id, { stage: "일상", verdict: "맞음", testStart: null })}>일상으로 (맞음)</Btn>
+                        <Btn kind="danger" className="flex-1 py-2! text-xs" onClick={() => upd("products", p.id, { stage: "중단", verdict: "안맞음", testStart: null })}>중단 (안맞음)</Btn>
+                      </div>
+                    )}
                   </div>
-                  <Bar pct={info.leftPct} color={info.lowStock ? C.red : info.leftPct < 0.4 ? C.yellow : C.green} />
-                </div>
-              );
-            })()}
-            <Btn kind="danger" className="w-full py-2! text-xs" onClick={() => del("products", p.id)}>삭제</Btn>
-          </Row>
-        ))}
-        <Row icon="➕" title="제품 추가 · 성분 대조" open={row === "newP"} onToggle={() => tgl("newP")}>
-          <div className="flex gap-1.5 mb-2">
-            <Chip active={np.type === "cosmetic"} onClick={() => setNp({ ...np, type: "cosmetic" })}>화장품</Chip>
-            <Chip active={np.type === "cleanser"} onClick={() => setNp({ ...np, type: "cleanser" })}>클렌징</Chip>
-          </div>
-          <Input value={np.brand} onChange={(e) => setNp({ ...np, brand: e.target.value })} placeholder="브랜드" className="w-full mb-2" />
-          <Input value={np.name} onChange={(e) => setNp({ ...np, name: e.target.value })} placeholder="상품명" className="w-full mb-2" />
-          <textarea value={np.ing} onChange={(e) => setNp({ ...np, ing: e.target.value })} rows={3} placeholder="전성분 · 쉼표로 붙여넣기"
-            className="w-full px-3 py-2 rounded-xl text-sm mb-2" style={{ background: C.card, border: `1px solid ${C.line}`, color: C.ink, outline: "none", resize: "none" }} />
-          <div className="flex gap-2 mb-2">
-            <Btn kind="soft" className="flex-1" disabled={!np.ing.trim()} onClick={checkIng}>성분 대조</Btn>
-            <Btn className="flex-1" disabled={!np.name.trim()} onClick={() => {
-              setState((s) => ({ ...s, products: s.products.concat([{ id: uid(), ...np, brand: np.brand.trim(), name: np.name.trim(), ing: np.ing.trim(), verdict: "테스트중", stage: "보관중", testStart: null, pao: 6, totalUses: 60, opened: null }]) }));
-              setNp({ type: "cosmetic", brand: "", name: "", ing: "" }); setIngResult(null); flash("등록됨 🧴");
-            }}>등록하기</Btn>
-          </div>
-          {ingResult && (
-            <div className="space-y-1.5">
-              <div className="text-xs" style={{ color: C.sub }}>총 {ingResult.total}개 성분</div>
-              {ingResult.warns.length === 0 ? <Badge tone="green">주의 성분 없음</Badge>
-                : ingResult.warns.map((w, i) => (
-                  <div key={i} className="text-sm font-semibold" style={{ color: C.red }}>⚠ {w.ing} ({w.kind}) — {w.pos}번째{w.pos <= 7 ? " · 함량 높을 수 있음" : ""}</div>
-                ))}
-              {ingResult.goods.map((g, i) => <div key={i} className="text-sm font-semibold" style={{ color: C.green }}>✓ {g.ing} — 도움 성분</div>)}
-            </div>
+                );
+              })()}
+              <Btn kind="danger" className="w-full py-2! text-xs" onClick={() => del("products", p.id, setEditProduct)}>삭제</Btn>
+            </>
           )}
-        </Row>
+          addSlot={addingProduct ? (
+            <div className="rounded-xl p-3 mt-1" style={{ background: C.graySoft }}>
+              <div className="flex gap-1.5 mb-2">{PRODUCT_TYPES.map(([v, l]) => <Chip key={v} dense active={np.type === v} onClick={() => setNp({ ...np, type: v })}>{l}</Chip>)}</div>
+              <Input value={np.brand} onChange={(e) => setNp({ ...np, brand: e.target.value })} placeholder="브랜드" className="w-full mb-2" />
+              <Input value={np.name} onChange={(e) => setNp({ ...np, name: e.target.value })} placeholder="상품명" className="w-full mb-2" />
+              <textarea value={np.ing} onChange={(e) => setNp({ ...np, ing: e.target.value })} rows={2} placeholder="전성분 · 쉼표로 붙여넣기"
+                className="w-full px-3 py-2 rounded-xl text-sm mb-2" style={{ background: C.card, border: `1px solid ${C.line}`, color: C.ink, outline: "none", resize: "none" }} />
+              <div className="flex gap-2 mb-2">
+                <Btn kind="soft" className="flex-1 py-2! text-xs" disabled={!np.ing.trim()} onClick={checkIng}>성분 대조</Btn>
+                <Btn kind="ghost" className="flex-1 py-2! text-xs" onClick={() => setAddingProduct(false)}>취소</Btn>
+                <Btn className="flex-1 py-2! text-xs" disabled={!np.name.trim()} onClick={() => {
+                  setState((s) => ({ ...s, products: s.products.concat([{ id: uid(), type: np.type, brand: np.brand.trim(), name: np.name.trim(), ing: np.ing.trim(), verdict: "테스트중", stage: "보관중", testStart: null }]) }));
+                  setNp({ type: "cosmetic", brand: "", name: "", ing: "" }); setIngResult(null); setAddingProduct(false); flash("등록됨 🧴");
+                }}>등록하기</Btn>
+              </div>
+              {ingResult && (
+                <div className="space-y-1.5">
+                  <div className="text-xs" style={{ color: C.sub }}>총 {ingResult.total}개 성분</div>
+                  {ingResult.warns.length === 0 ? <Badge tone="green">주의 성분 없음</Badge>
+                    : ingResult.warns.map((w, i) => <div key={i} className="text-sm font-semibold" style={{ color: C.red }}>⚠ {w.ing} ({w.kind}) — {w.pos}번째{w.pos <= 7 ? " · 함량 높을 수 있음" : ""}</div>)}
+                  {ingResult.goods.map((g, i) => <div key={i} className="text-sm font-semibold" style={{ color: C.green }}>✓ {g.ing} — 도움 성분</div>)}
+                </div>
+              )}
+            </div>
+          ) : <button onClick={() => setAddingProduct(true)} className="mt-1 px-3 py-2 rounded-xl text-xs font-bold" style={{ background: C.accentSoft, color: C.accentText, border: "none" }}>+ 제품 추가</button>}
+        />
+      </Acc>
+
+      {/* 디바이스 */}
+      <Acc id="devices" openId={openId} setOpen={setOpenId} title="🔌 디바이스" desc={`${state.devices.length}개 · 흡수 / 닦아내는 종류`}>
+        <ObjectCardList
+          items={state.devices} openId={editDevice} setOpenId={setEditDevice}
+          labelOf={(d) => `${d.icon} ${d.name}`}
+          toneOf={(d) => d.kind === "wipe" ? "pink" : undefined}
+          onReorder={(arr) => setState((s) => ({ ...s, devices: arr }))}
+          renderEditor={(d) => (
+            <>
+              <Input value={d.name} onChange={(e) => upd("devices", d.id, { name: e.target.value })} placeholder="기기 이름" className="w-full mb-2" />
+              <Field label="종류">
+                <div className="flex gap-1.5">
+                  {DEVICE_KINDS.map(([v, l]) => <Chip key={v} dense active={d.kind === v} onClick={() => upd("devices", d.id, { kind: v })}>{l}</Chip>)}
+                </div>
+              </Field>
+              <div className="text-xs mb-2" style={{ color: C.gray }}>{DEVICE_KINDS.find(([v]) => v === d.kind)?.[2]}</div>
+              <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>주기</span><NumStep value={d.cycleDays} unit="일" onChange={(v) => upd("devices", d.id, { cycleDays: v })} /></div>
+              <IconPick cur={d.icon} onPick={(ic) => upd("devices", d.id, { icon: ic })} />
+              <Btn kind="danger" className="w-full py-2! text-xs" onClick={() => del("devices", d.id, setEditDevice)}>삭제</Btn>
+            </>
+          )}
+          addSlot={addingDevice ? (
+            <div className="rounded-xl p-3 mt-1" style={{ background: C.graySoft }}>
+              <Input value={nd.name} onChange={(e) => setNd({ ...nd, name: e.target.value })} placeholder="예: 이온영동 기기" className="w-full mb-2" />
+              <div className="flex gap-1.5 mb-2">{DEVICE_KINDS.map(([v, l]) => <Chip key={v} dense active={nd.kind === v} onClick={() => setNd({ ...nd, kind: v })}>{l}</Chip>)}</div>
+              <div className="flex gap-2">
+                <Btn kind="ghost" className="flex-1 py-2! text-xs" onClick={() => setAddingDevice(false)}>취소</Btn>
+                <Btn className="flex-1 py-2! text-xs" onClick={() => {
+                  if (!nd.name.trim()) return;
+                  setState((s) => ({ ...s, devices: s.devices.concat([{ id: uid(), name: nd.name.trim(), kind: nd.kind, icon: "🔌", cycleDays: nd.cycleDays, lead: nd.lead, lastUsed: null }]) }));
+                  setNd({ name: "", kind: "absorb", cycleDays: 7, lead: 1 }); setAddingDevice(false); flash("등록됨 🔌");
+                }}>추가하기</Btn>
+              </div>
+            </div>
+          ) : <button onClick={() => setAddingDevice(true)} className="mt-1 px-3 py-2 rounded-xl text-xs font-bold" style={{ background: C.accentSoft, color: C.accentText, border: "none" }}>+ 디바이스 추가</button>}
+        />
       </Acc>
 
       {/* 피부 기록 항목 */}
       <Acc id="skin" openId={openId} setOpen={setOpenId} title="✨ 피부 기록 항목" desc="부위 · 세부 위치 · 트러블 유형 · 양/방법/느낌">
-        <SortBar active={sortKey === "zones"} label="부위" onDone={() => setSortKey("")} />
-        {state.zones.map((z) => (
-          <Row key={z.id} icon={z.detailed ? "🔬" : "•"} title={z.name} sub={z.detailed ? `세부 ${z.subs.length}곳` : "기본 기록"}
-            open={row === z.id} onToggle={() => tgl(z.id)} {...sortProps("zones", z.id)}>
-            <Input value={z.name} onChange={(e) => upd("zones", z.id, { name: e.target.value })} className="w-full mb-2" placeholder="부위 이름" />
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs" style={{ color: C.sub }}>세부 기록 사용</span>
-              <Toggle on={z.detailed} onClick={() => upd("zones", z.id, { detailed: !z.detailed })} />
+        <div className="text-xs font-bold mb-1.5 px-1" style={{ color: C.sub }}>부위</div>
+        <ObjectCardList
+          items={state.zones} openId={editZone} setOpenId={setEditZone}
+          labelOf={(z) => z.detailed ? `🔬 ${z.name}` : z.name}
+          onReorder={(arr) => setState((s) => ({ ...s, zones: arr }))}
+          renderEditor={(z) => (
+            <>
+              <Input value={z.name} onChange={(e) => upd("zones", z.id, { name: e.target.value })} className="w-full mb-2" placeholder="부위 이름" />
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs" style={{ color: C.sub }}>세부 기록 사용</span>
+                <Toggle on={z.detailed} onClick={() => upd("zones", z.id, { detailed: !z.detailed })} />
+              </div>
+              {z.detailed && (
+                <div className="mb-2">
+                  <div className="text-xs font-semibold mb-1.5" style={{ color: C.sub }}>세부 위치</div>
+                  <SimpleCardList list={z.subs} onChange={(v) => upd("zones", z.id, { subs: v })} placeholder="세부 위치 추가" />
+                </div>
+              )}
+              <Btn kind="danger" className="w-full py-2! text-xs" onClick={() => del("zones", z.id, setEditZone)}>삭제</Btn>
+            </>
+          )}
+          addSlot={addingZone ? (
+            <div className="rounded-xl p-3 mt-1 flex items-center gap-1.5" style={{ background: C.graySoft }}>
+              <Input value={nz} onChange={(e) => setNz(e.target.value)} placeholder="예: 목" className="flex-1 py-1.5!" />
+              <button onClick={() => {
+                if (!nz.trim()) return;
+                setState((s) => ({ ...s, zones: s.zones.concat([{ id: uid(), name: nz.trim(), detailed: false, subs: [] }]) }));
+                setNz(""); setAddingZone(false); flash("추가됨");
+              }} className="px-3 py-1.5 rounded-lg text-xs font-bold shrink-0" style={{ background: C.accent, color: "#fff", border: "none" }}>추가</button>
             </div>
-            {z.detailed && (
-              <>
-                <div className="space-y-1.5 mb-2">
-                  {z.subs.map((sname, i) => (
-                    <div key={sname + i} className="flex items-center gap-1.5">
-                      <span className="flex-1 text-sm font-semibold px-3 py-2 rounded-xl" style={{ background: C.accentSoft, color: C.accentText }}>{sname}</span>
-                      <button onClick={() => { const a = [...z.subs]; if (i > 0) { [a[i - 1], a[i]] = [a[i], a[i - 1]]; upd("zones", z.id, { subs: a }); } }}
-                        className="w-8 h-8 rounded-lg text-xs font-extrabold" style={{ background: C.card, color: C.accentText, border: "none" }}>↑</button>
-                      <button onClick={() => { const a = [...z.subs]; if (i < a.length - 1) { [a[i + 1], a[i]] = [a[i], a[i + 1]]; upd("zones", z.id, { subs: a }); } }}
-                        className="w-8 h-8 rounded-lg text-xs font-extrabold" style={{ background: C.card, color: C.accentText, border: "none" }}>↓</button>
-                      <button onClick={() => upd("zones", z.id, { subs: z.subs.filter((_, j) => j !== i) })}
-                        className="w-8 h-8 rounded-lg text-xs font-extrabold" style={{ background: C.redSoft, color: C.red, border: "none" }}>✕</button>
-                    </div>
-                  ))}
-                </div>
-                <div className="flex gap-2 mb-2">
-                  <Input value={nsub} onChange={(e) => setNsub(e.target.value)} placeholder="세부 위치 추가" className="flex-1" />
-                  <Chip active onClick={() => { if (nsub.trim()) { upd("zones", z.id, { subs: z.subs.concat([nsub.trim()]) }); setNsub(""); } }}>추가</Chip>
-                </div>
-              </>
-            )}
-            <Btn kind="danger" className="w-full py-2! text-xs" onClick={() => del("zones", z.id)}>삭제</Btn>
-          </Row>
-        ))}
-        <Row icon="➕" title="부위 추가" open={row === "newZ"} onToggle={() => tgl("newZ")}>
-          <Input value={nz} onChange={(e) => setNz(e.target.value)} placeholder="예: 목" className="w-full mb-2" />
-          <Btn className="w-full" onClick={() => {
-            if (!nz.trim()) return;
-            setState((s) => ({ ...s, zones: s.zones.concat([{ id: uid(), name: nz.trim(), detailed: false, subs: [] }]) }));
-            setNz(""); setRow(""); flash("추가됨");
-          }}>추가하기</Btn>
-        </Row>
-        <Row icon="🩹" title="트러블 유형" sub={state.acneTypes.join(", ")} open={row === "types"} onToggle={() => tgl("types")}>
-          <TagEditor list={state.acneTypes} onChange={(v) => setState((s) => ({ ...s, acneTypes: v }))} placeholder="예: 좁쌀" />
-        </Row>
-        <Row icon="💧" title="화장품 사용량 단계" sub={state.amounts.join(", ")} open={row === "amt"} onToggle={() => tgl("amt")}>
-          <TagEditor list={state.amounts} onChange={(v) => setState((s) => ({ ...s, amounts: v }))} placeholder="예: 아주 조금" />
-        </Row>
-        <Row icon="🖐️" title="화장품 바르는 방법" sub={state.methods.join(", ")} open={row === "mth"} onToggle={() => tgl("mth")}>
-          <TagEditor list={state.methods} onChange={(v) => setState((s) => ({ ...s, methods: v }))} placeholder="예: 스패츄라" />
-        </Row>
-        <Row icon="🫧" title="발림 느낌 태그" sub={state.feels.join(", ")} open={row === "feel"} onToggle={() => tgl("feel")}>
-          <TagEditor list={state.feels} onChange={(v) => setState((s) => ({ ...s, feels: v }))} placeholder="예: 밀림" />
-        </Row>
+          ) : <button onClick={() => setAddingZone(true)} className="mt-1 px-3 py-2 rounded-xl text-xs font-bold" style={{ background: C.accentSoft, color: C.accentText, border: "none" }}>+ 부위 추가</button>}
+        />
+        <div className="text-xs font-bold mt-4 mb-1.5 px-1" style={{ color: C.sub }}>트러블 유형</div>
+        <SimpleCardList list={state.acneTypes} onChange={(v) => setState((s) => ({ ...s, acneTypes: v }))} placeholder="예: 좁쌀" />
+        <div className="text-xs font-bold mt-4 mb-1.5 px-1" style={{ color: C.sub }}>화장품 사용량 단계</div>
+        <SimpleCardList list={state.amounts} onChange={(v) => setState((s) => ({ ...s, amounts: v }))} placeholder="예: 아주 조금" />
+        <div className="text-xs font-bold mt-4 mb-1.5 px-1" style={{ color: C.sub }}>화장품 바르는 방법</div>
+        <SimpleCardList list={state.methods} onChange={(v) => setState((s) => ({ ...s, methods: v }))} placeholder="예: 스패츄라" />
+        <div className="text-xs font-bold mt-4 mb-1.5 px-1" style={{ color: C.sub }}>발림 느낌 태그</div>
+        <SimpleCardList list={state.feels} onChange={(v) => setState((s) => ({ ...s, feels: v }))} placeholder="예: 밀림" />
       </Acc>
 
       {/* 괄사 */}
       <Acc id="face" openId={openId} setOpen={setOpenId} title="💖 괄사 · 얼굴 라인" desc={`도구 ${state.faceTools.length}개 · 상태 항목 ${state.faceMetrics.length}개`}>
-        <SortBar active={sortKey === "faceTools"} label="괄사 도구" onDone={() => setSortKey("")} />
-        {state.faceTools.map((f) => (
-          <Row key={f.id} icon={f.icon} title={f.name} sub={`${f.target} · 주기 ${f.cycleDays}일`}
-            open={row === f.id} onToggle={() => tgl(f.id)} {...sortProps("faceTools", f.id)}>
-            <Input value={f.name} onChange={(e) => upd("faceTools", f.id, { name: e.target.value })} placeholder="도구 이름" className="w-full mb-2" />
-            <Input value={f.target} onChange={(e) => upd("faceTools", f.id, { target: e.target.value })} placeholder="주 사용 부위" className="w-full mb-2" />
-            <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>주기</span>
-              <NumStep value={f.cycleDays} unit="일" onChange={(v) => upd("faceTools", f.id, { cycleDays: v })} /></div>
-            <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>⏰ 며칠 전부터</span>
-              <NumStep value={f.lead ?? S.defaultLead ?? 1} min={0} unit="일 전" onChange={(v) => upd("faceTools", f.id, { lead: v })} /></div>
-            <IconPick cur={f.icon} onPick={(ic) => upd("faceTools", f.id, { icon: ic })} />
-            <Btn kind="danger" className="w-full py-2! text-xs" onClick={() => del("faceTools", f.id)}>삭제</Btn>
-          </Row>
-        ))}
-        <Row icon="➕" title="괄사 도구 추가" open={row === "newF"} onToggle={() => tgl("newF")}>
-          <Input value={nf.name} onChange={(e) => setNf({ ...nf, name: e.target.value })} placeholder="도구 이름 (예: 스테인리스 괄사)" className="w-full mb-2" />
-          <Input value={nf.target} onChange={(e) => setNf({ ...nf, target: e.target.value })} placeholder="주 사용 부위 (예: 턱선·목)" className="w-full mb-2" />
-          <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>주기</span><NumStep value={nf.cycleDays} unit="일" onChange={(v) => setNf({ ...nf, cycleDays: v })} /></div>
-          <Btn className="w-full" onClick={() => {
-            if (!nf.name.trim()) return;
-            setState((s) => ({ ...s, faceTools: s.faceTools.concat([{ id: uid(), name: nf.name.trim(), target: nf.target.trim(), cycleDays: nf.cycleDays, lead: nf.lead, icon: "💖", lastUsed: null }]) }));
-            setNf({ name: "", target: "", cycleDays: 2, lead: 1 }); setRow(""); flash("추가됨 💖");
-          }}>추가하기</Btn>
-        </Row>
-        <Row icon="🪞" title="얼굴 상태 항목" sub={state.faceMetrics.join(", ")} open={row === "fm"} onToggle={() => tgl("fm")}>
-          <TagEditor list={state.faceMetrics} onChange={(v) => setState((s) => ({ ...s, faceMetrics: v }))} placeholder="예: 눈 밑 부기" tone="pink" />
-        </Row>
+        <div className="text-xs font-bold mb-1.5 px-1" style={{ color: C.sub }}>괄사 도구</div>
+        <ObjectCardList
+          items={state.faceTools} openId={editFaceTool} setOpenId={setEditFaceTool}
+          labelOf={(f) => `${f.icon} ${f.name}`}
+          onReorder={(arr) => setState((s) => ({ ...s, faceTools: arr }))}
+          renderEditor={(f) => (
+            <>
+              <Input value={f.name} onChange={(e) => upd("faceTools", f.id, { name: e.target.value })} placeholder="도구 이름" className="w-full mb-2" />
+              <Input value={f.target} onChange={(e) => upd("faceTools", f.id, { target: e.target.value })} placeholder="주 사용 부위" className="w-full mb-2" />
+              <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>주기</span><NumStep value={f.cycleDays} unit="일" onChange={(v) => upd("faceTools", f.id, { cycleDays: v })} /></div>
+              <IconPick cur={f.icon} onPick={(ic) => upd("faceTools", f.id, { icon: ic })} />
+              <Btn kind="danger" className="w-full py-2! text-xs" onClick={() => del("faceTools", f.id, setEditFaceTool)}>삭제</Btn>
+            </>
+          )}
+          addSlot={addingFaceTool ? (
+            <div className="rounded-xl p-3 mt-1" style={{ background: C.graySoft }}>
+              <Input value={nf.name} onChange={(e) => setNf({ ...nf, name: e.target.value })} placeholder="도구 이름" className="w-full mb-2" />
+              <Input value={nf.target} onChange={(e) => setNf({ ...nf, target: e.target.value })} placeholder="주 사용 부위" className="w-full mb-2" />
+              <div className="flex gap-2">
+                <Btn kind="ghost" className="flex-1 py-2! text-xs" onClick={() => setAddingFaceTool(false)}>취소</Btn>
+                <Btn className="flex-1 py-2! text-xs" onClick={() => {
+                  if (!nf.name.trim()) return;
+                  setState((s) => ({ ...s, faceTools: s.faceTools.concat([{ id: uid(), name: nf.name.trim(), target: nf.target.trim(), cycleDays: nf.cycleDays, lead: nf.lead, icon: "💖", lastUsed: null }]) }));
+                  setNf({ name: "", target: "", cycleDays: 2, lead: 1 }); setAddingFaceTool(false); flash("추가됨 💖");
+                }}>추가하기</Btn>
+              </div>
+            </div>
+          ) : <button onClick={() => setAddingFaceTool(true)} className="mt-1 px-3 py-2 rounded-xl text-xs font-bold" style={{ background: C.accentSoft, color: C.accentText, border: "none" }}>+ 도구 추가</button>}
+        />
+        <div className="text-xs font-bold mt-4 mb-1.5 px-1" style={{ color: C.sub }}>얼굴 상태 항목</div>
+        <SimpleCardList list={state.faceMetrics} onChange={(v) => setState((s) => ({ ...s, faceMetrics: v }))} placeholder="예: 눈 밑 부기" tone="pink" />
       </Acc>
 
       {/* 바디 */}
-      <Acc id="muscle" openId={openId} setOpen={setOpenId} title="💪 바디 · 근육 · 운동" desc={`부위 ${state.muscles.length}개 · 운동 ${state.moves.length}개 · 길게 눌러 정렬`}>
-        <SortBar active={sortKey === "muscles"} label="근육 부위" onDone={() => setSortKey("")} />
-        {state.muscles.map((m) => (
-          <Row key={m.id} icon={m.icon} title={m.name} sub={`${m.status} · 주기 ${m.cycleDays}일 · 운동 ${m.moveIds.length}개`}
-            open={row === m.id} onToggle={() => tgl(m.id)} {...sortProps("muscles", m.id)}>
-            <Input value={m.name} onChange={(e) => upd("muscles", m.id, { name: e.target.value })} placeholder="부위 이름" className="w-full mb-2" />
-            <div className="flex gap-1.5 mb-2">
-              {["단축", "신장", "약화", "정상"].map((st) => <Chip key={st} active={m.status === st} onClick={() => upd("muscles", m.id, { status: st })}>{st}</Chip>)}
-            </div>
-            <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>주기</span>
-              <NumStep value={m.cycleDays} unit="일" onChange={(v) => upd("muscles", m.id, { cycleDays: v })} /></div>
-            <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>⏰ 며칠 전부터</span>
-              <NumStep value={m.lead ?? S.defaultLead ?? 1} min={0} unit="일 전" onChange={(v) => upd("muscles", m.id, { lead: v })} /></div>
-            <IconPick cur={m.icon} onPick={(ic) => upd("muscles", m.id, { icon: ic })} />
-            <Field label="이 부위에 연결할 운동 · 여러 개 선택 가능">
-              <div className="flex flex-wrap gap-1.5">
-                {state.moves.length === 0 && <div className="text-xs" style={{ color: C.sub }}>아래에서 운동을 먼저 등록해 주세요.</div>}
-                {state.moves.map((mv) => (
-                  <Chip key={mv.id} active={m.moveIds.includes(mv.id)} onClick={() => toggleMoveOnMuscle(m, mv.id)}>{mv.name}</Chip>
-                ))}
+      <Acc id="muscle" openId={openId} setOpen={setOpenId} title="💪 바디 · 근육 · 운동" desc={`부위 ${state.muscles.length}개 · 운동 ${state.moves.length}개`}>
+        <div className="text-xs font-bold mb-1.5 px-1" style={{ color: C.sub }}>근육 부위</div>
+        <ObjectCardList
+          items={state.muscles} openId={editMuscle} setOpenId={setEditMuscle}
+          labelOf={(m) => `${m.icon} ${m.name}`}
+          onReorder={(arr) => setState((s) => ({ ...s, muscles: arr }))}
+          renderEditor={(m) => (
+            <>
+              <Input value={m.name} onChange={(e) => upd("muscles", m.id, { name: e.target.value })} placeholder="부위 이름" className="w-full mb-2" />
+              <Field label="상태"><div className="flex gap-1.5">{["단축", "신장", "약화", "정상"].map((st) => <Chip key={st} dense active={m.status === st} onClick={() => upd("muscles", m.id, { status: st })}>{st}</Chip>)}</div></Field>
+              <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>주기</span><NumStep value={m.cycleDays} unit="일" onChange={(v) => upd("muscles", m.id, { cycleDays: v })} /></div>
+              <IconPick cur={m.icon} onPick={(ic) => upd("muscles", m.id, { icon: ic })} />
+              <Field label="연결된 운동 · 여러 개 선택 가능">
+                <div className="flex flex-wrap gap-1.5">
+                  {state.moves.length === 0 && <div className="text-xs" style={{ color: C.sub }}>아래에서 운동을 먼저 등록해 주세요.</div>}
+                  {state.moves.map((mv) => <Chip key={mv.id} dense active={m.moveIds.includes(mv.id)} onClick={() => toggleMoveOnMuscle(m, mv.id)}>{mv.name}</Chip>)}
+                </div>
+              </Field>
+              <Btn kind="danger" className="w-full py-2! text-xs" onClick={() => del("muscles", m.id, setEditMuscle)}>삭제</Btn>
+            </>
+          )}
+          addSlot={addingMuscle ? (
+            <div className="rounded-xl p-3 mt-1" style={{ background: C.graySoft }}>
+              <Input value={nm.name} onChange={(e) => setNm({ ...nm, name: e.target.value })} placeholder="부위 이름" className="w-full mb-2" />
+              <div className="flex gap-2">
+                <Btn kind="ghost" className="flex-1 py-2! text-xs" onClick={() => setAddingMuscle(false)}>취소</Btn>
+                <Btn className="flex-1 py-2! text-xs" onClick={() => {
+                  if (!nm.name.trim()) return;
+                  setState((s) => ({ ...s, muscles: s.muscles.concat([{ id: uid(), name: nm.name.trim(), status: "정상", cycleDays: nm.cycleDays, lead: 1, icon: "💪", lastCare: null, moveIds: [] }]) }));
+                  setNm({ name: "", cycleDays: 3 }); setAddingMuscle(false); flash("추가됨 💪");
+                }}>추가하기</Btn>
               </div>
-            </Field>
-            <Btn kind="danger" className="w-full py-2! text-xs" onClick={() => del("muscles", m.id)}>삭제</Btn>
-          </Row>
-        ))}
-        <Row icon="➕" title="부위 추가" open={row === "newM"} onToggle={() => tgl("newM")}>
-          <Input value={nm.name} onChange={(e) => setNm({ ...nm, name: e.target.value })} placeholder="부위 이름" className="w-full mb-2" />
-          <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>주기</span><NumStep value={nm.cycleDays} unit="일" onChange={(v) => setNm({ ...nm, cycleDays: v })} /></div>
-          <Btn className="w-full" onClick={() => {
-            if (!nm.name.trim()) return;
-            setState((s) => ({ ...s, muscles: s.muscles.concat([{ id: uid(), name: nm.name.trim(), status: "정상", cycleDays: nm.cycleDays, lead: 1, icon: "💪", lastCare: null, moveIds: [] }]) }));
-            setNm({ name: "", cycleDays: 3 }); setRow(""); flash("추가됨 💪 · 운동은 아래에서 연결해 주세요");
-          }}>추가하기</Btn>
-        </Row>
+            </div>
+          ) : <button onClick={() => setAddingMuscle(true)} className="mt-1 px-3 py-2 rounded-xl text-xs font-bold" style={{ background: C.accentSoft, color: C.accentText, border: "none" }}>+ 부위 추가</button>}
+        />
 
-        <div className="text-xs font-bold mt-4 mb-2 px-1" style={{ color: C.sub }}>🏃 운동 마스터 · 근육과 독립적으로 관리</div>
-        <div className="space-y-1.5 mb-2">
-          {state.moves.map((mv) => {
+        <div className="text-xs font-bold mt-4 mb-1.5 px-1" style={{ color: C.sub }}>🏃 운동 마스터 · 근육과 독립적으로 관리</div>
+        <ObjectCardList
+          items={state.moves} openId={editMove} setOpenId={setEditMove}
+          labelOf={(mv) => mv.name}
+          onReorder={(arr) => setState((s) => ({ ...s, moves: arr }))}
+          renderEditor={(mv) => {
             const usedBy = state.muscles.filter((m) => m.moveIds.includes(mv.id));
             return (
-              <div key={mv.id} className="flex items-center gap-1.5">
-                <span className="flex-1 text-sm font-semibold px-3 py-2 rounded-xl" style={{ background: C.accentSoft, color: C.accentText }}>
-                  {mv.name}{usedBy.length > 0 && <span className="text-xs font-normal" style={{ color: C.sub }}> · {usedBy.map((m) => m.name).join(", ")}</span>}
-                </span>
-                <button onClick={() => {
+              <>
+                <div className="flex items-center gap-1.5 mb-2">
+                  <Input value={mv.name} onChange={(e) => upd("moves", mv.id, { name: e.target.value })} className="flex-1 py-1.5!" />
+                  <button onClick={() => setEditMove("")} className="px-3 py-1.5 rounded-lg text-xs font-bold shrink-0" style={{ background: C.accent, color: "#fff", border: "none" }}>저장</button>
+                </div>
+                {usedBy.length > 0 && <div className="text-xs mb-2" style={{ color: C.sub }}>연결된 부위: {usedBy.map((m) => m.name).join(", ")}</div>}
+                <Btn kind="danger" className="w-full py-2! text-xs" onClick={() => {
                   setState((s) => ({ ...s, moves: s.moves.filter((x) => x.id !== mv.id), muscles: s.muscles.map((m) => ({ ...m, moveIds: m.moveIds.filter((x) => x !== mv.id) })) }));
-                }} className="w-8 h-8 rounded-lg text-xs font-extrabold" style={{ background: C.redSoft, color: C.red, border: "none" }}>✕</button>
-              </div>
+                  setEditMove("");
+                }}>삭제</Btn>
+              </>
             );
-          })}
-          {state.moves.length === 0 && <div className="text-xs" style={{ color: C.sub }}>등록된 운동이 없어요.</div>}
-        </div>
-        <div className="flex gap-2">
-          <Input value={nMove} onChange={(e) => setNMove(e.target.value)} placeholder="예: 폼롤러, 스쿼트…" className="flex-1" />
-          <Chip active onClick={() => { if (nMove.trim()) { setState((s) => ({ ...s, moves: s.moves.concat([{ id: uid(), name: nMove.trim() }]) })); setNMove(""); } }}>추가</Chip>
-        </div>
+          }}
+          addSlot={addingMove ? (
+            <div className="rounded-xl p-3 mt-1 flex items-center gap-1.5" style={{ background: C.graySoft }}>
+              <Input value={nMove} onChange={(e) => setNMove(e.target.value)} placeholder="예: 폼롤러, 스쿼트…" className="flex-1 py-1.5!" />
+              <button onClick={() => { if (nMove.trim()) { setState((s) => ({ ...s, moves: s.moves.concat([{ id: uid(), name: nMove.trim() }]) })); setNMove(""); } }}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold shrink-0" style={{ background: C.accent, color: "#fff", border: "none" }}>추가</button>
+            </div>
+          ) : <button onClick={() => setAddingMove(true)} className="mt-1 px-3 py-2 rounded-xl text-xs font-bold" style={{ background: C.accentSoft, color: C.accentText, border: "none" }}>+ 운동 추가</button>}
+        />
       </Acc>
 
       {/* 이너 */}
       <Acc id="inner" openId={openId} setOpen={setOpenId} title="🍽️ 이너 기록 항목" desc={`속 상태 ${state.symptoms.length}개 항목`}>
-        <Row icon="🫧" title="속 상태 항목" sub={state.symptoms.join(", ")} open={row === "symp"} onToggle={() => tgl("symp")}>
-          <TagEditor list={state.symptoms} onChange={(v) => setState((s) => ({ ...s, symptoms: v }))} placeholder="예: 트림, 복부 팽만" />
-        </Row>
-      </Acc>
-
-      {/* 루틴 */}
-      <Acc id="preset" openId={openId} setOpen={setOpenId} title="🧴 루틴 프리셋" desc={`${state.presets.length}개 · 길게 눌러 정렬`}>
-        <SortBar active={sortKey === "presets"} label="루틴" onDone={() => setSortKey("")} />
-        {state.presets.map((r) => (
-          <Row key={r.id} icon="🧴" title={r.name} sub={`${r.slot} · ${r.items.length}개 제품`}
-            open={row === r.id} onToggle={() => tgl(r.id)} {...sortProps("presets", r.id)}>
-            <Input value={r.name} onChange={(e) => upd("presets", r.id, { name: e.target.value })} className="w-full mb-2" placeholder="루틴 이름" />
-            <Field label="어느 슬롯에 기록할지">
-              <div className="flex gap-1.5">{SKIN_SLOTS.map((s) => <Chip key={s} active={r.slot === s} onClick={() => upd("presets", r.id, { slot: s })}>{s}</Chip>)}</div>
-            </Field>
-            <div className="flex flex-wrap gap-1.5 mb-2">
-              {state.products.filter((p) => p.type === "cosmetic").map((p) => (
-                <Chip key={p.id} active={r.items.includes(p.id)}
-                  onClick={() => upd("presets", r.id, { items: r.items.includes(p.id) ? r.items.filter((i) => i !== p.id) : r.items.concat(p.id) })}>{p.name}</Chip>
-              ))}
-            </div>
-            <Btn kind="danger" className="w-full py-2! text-xs" onClick={() => del("presets", r.id)}>삭제</Btn>
-          </Row>
-        ))}
-        <Btn kind="soft" className="w-full" onClick={() => setState((s) => ({ ...s, presets: s.presets.concat([{ id: uid(), name: `루틴 ${s.presets.length + 1}`, slot: "아침", items: [] }]) }))}>루틴 추가</Btn>
+        <SimpleCardList list={state.symptoms} onChange={(v) => setState((s) => ({ ...s, symptoms: v }))} placeholder="예: 트림, 복부 팽만" />
       </Acc>
 
       {/* 의심 목록 */}
       <Acc id="hyp" openId={openId} setOpen={setOpenId} title="🔍 의심 목록" desc={`직접 등록 ${state.hypotheses.length}개 · 자동 탐지는 리포트에서`}>
-        {state.hypotheses.map((h) => (
-          <Row key={h.id} icon="🔍" title={causeOptions.find((o) => o.v === h.cause)?.l || h.cause} sub={`→ ${h.effect} · ${h.lag}`} open={row === h.id} onToggle={() => tgl(h.id)}>
-            <div className="flex gap-1.5 mb-2 flex-wrap">{EFFECTS.map((v) => <Chip key={v} active={h.effect === v} onClick={() => upd("hypotheses", h.id, { effect: v })}>{v}</Chip>)}</div>
-            <div className="flex gap-1.5 mb-2 flex-wrap">{LAGS.map((v) => <Chip key={v} active={h.lag === v} onClick={() => upd("hypotheses", h.id, { lag: v })}>{v}</Chip>)}</div>
-            <Btn kind="danger" className="w-full py-2! text-xs" onClick={() => del("hypotheses", h.id)}>삭제</Btn>
-          </Row>
-        ))}
-        <Row icon="➕" title="의심 항목 추가" open={row === "newH"} onToggle={() => tgl("newH")}>
-          <Field label="원인 (요인) · 설정에서 항목을 추가하면 자동으로 늘어나요">
-            <select value={hyp.cause} onChange={(e) => setHyp({ ...hyp, cause: e.target.value })} className="w-full px-3 py-2.5 rounded-xl text-sm"
-              style={{ background: C.card, border: `1px solid ${C.line}`, color: C.ink, outline: "none" }}>
-              <option value="">선택하세요</option>
-              {causeOptions.map((o) => <option key={o.v} value={o.v}>{o.l}</option>)}
-            </select>
-          </Field>
-          <Field label="결과"><div className="flex gap-1.5 flex-wrap">{EFFECTS.map((v) => <Chip key={v} active={hyp.effect === v} onClick={() => setHyp({ ...hyp, effect: v })}>{v}</Chip>)}</div></Field>
-          <Field label="예상 시차 · 결과가 며칠 뒤에 나타나는지"><div className="flex gap-1.5 flex-wrap">{LAGS.map((v) => <Chip key={v} active={hyp.lag === v} onClick={() => setHyp({ ...hyp, lag: v })}>{v}</Chip>)}</div></Field>
-          <Btn className="w-full" disabled={!hyp.cause} onClick={() => {
-            setState((s) => ({ ...s, hypotheses: s.hypotheses.concat([{ id: uid(), ...hyp }]) }));
-            setHyp({ cause: "", effect: "피부 트러블", lag: S.defaultLag }); setRow(""); flash("의심 목록에 추가됨 🔍");
-          }}>의심 목록에 추가</Btn>
-        </Row>
-        <Row icon="🎚️" title="신뢰도 구간" sub={`회색 ~${S.tierLow}회 · 노랑 ~${S.tierMid}회`} open={row === "tier"} onToggle={() => tgl("tier")}>
-          <div className="flex items-center justify-between mb-2"><span className="text-xs" style={{ color: C.sub }}>회색 ~</span><NumStep value={S.tierLow} unit="회" onChange={(v) => setS({ tierLow: v })} /></div>
-          <div className="flex items-center justify-between"><span className="text-xs" style={{ color: C.sub }}>노랑 ~</span><NumStep value={S.tierMid} unit="회" onChange={(v) => setS({ tierMid: v })} /></div>
-        </Row>
+        <ObjectCardList
+          items={state.hypotheses} openId={editHyp} setOpenId={setEditHyp}
+          labelOf={(h) => `${(causeOptions.find((o) => o.v === h.cause) || {}).l || h.cause} → ${h.effect}`}
+          onReorder={() => {}}
+          renderEditor={(h) => (
+            <>
+              <div className="flex gap-1.5 mb-2 flex-wrap">{EFFECTS.map((v) => <Chip key={v} dense active={h.effect === v} onClick={() => upd("hypotheses", h.id, { effect: v })}>{v}</Chip>)}</div>
+              <div className="flex gap-1.5 mb-2 flex-wrap">{LAGS.map((v) => <Chip key={v} dense active={h.lag === v} onClick={() => upd("hypotheses", h.id, { lag: v })}>{v}</Chip>)}</div>
+              <Btn kind="danger" className="w-full py-2! text-xs" onClick={() => del("hypotheses", h.id, setEditHyp)}>삭제</Btn>
+            </>
+          )}
+          addSlot={addingHyp ? (
+            <div className="rounded-xl p-3 mt-1" style={{ background: C.graySoft }}>
+              <Field label="원인 · 설정에서 항목을 추가하면 자동으로 늘어나요">
+                <select value={hyp.cause} onChange={(e) => setHyp({ ...hyp, cause: e.target.value })} className="w-full px-3 py-2.5 rounded-xl text-sm"
+                  style={{ background: C.card, border: `1px solid ${C.line}`, color: C.ink, outline: "none" }}>
+                  <option value="">선택하세요</option>
+                  {causeOptions.map((o) => <option key={o.v} value={o.v}>{o.l}</option>)}
+                </select>
+              </Field>
+              <Field label="결과"><div className="flex gap-1.5 flex-wrap">{EFFECTS.map((v) => <Chip key={v} dense active={hyp.effect === v} onClick={() => setHyp({ ...hyp, effect: v })}>{v}</Chip>)}</div></Field>
+              <Field label="예상 시차"><div className="flex gap-1.5 flex-wrap">{LAGS.map((v) => <Chip key={v} dense active={hyp.lag === v} onClick={() => setHyp({ ...hyp, lag: v })}>{v}</Chip>)}</div></Field>
+              <div className="flex gap-2">
+                <Btn kind="ghost" className="flex-1 py-2! text-xs" onClick={() => setAddingHyp(false)}>취소</Btn>
+                <Btn className="flex-1 py-2! text-xs" disabled={!hyp.cause} onClick={() => {
+                  setState((s) => ({ ...s, hypotheses: s.hypotheses.concat([{ id: uid(), ...hyp }]) }));
+                  setHyp({ cause: "", effect: "피부 트러블", lag: S.defaultLag }); setAddingHyp(false); flash("의심 목록에 추가됨 🔍");
+                }}>추가</Btn>
+              </div>
+            </div>
+          ) : <button onClick={() => setAddingHyp(true)} className="mt-1 px-3 py-2 rounded-xl text-xs font-bold" style={{ background: C.accentSoft, color: C.accentText, border: "none" }}>+ 의심 항목 추가</button>}
+        />
+        <div className="flex items-center justify-between mt-4 p-3 rounded-2xl" style={{ background: C.accentSoft }}>
+          <span className="text-xs font-bold" style={{ color: C.accentText }}>신뢰도 구간 · 회색 ~{S.tierLow}회 · 노랑 ~{S.tierMid}회</span>
+        </div>
+        <div className="flex items-center justify-between mt-2"><span className="text-xs" style={{ color: C.sub }}>회색 ~</span><NumStep value={S.tierLow} unit="회" onChange={(v) => setS({ tierLow: v })} /></div>
+        <div className="flex items-center justify-between mt-2"><span className="text-xs" style={{ color: C.sub }}>노랑 ~</span><NumStep value={S.tierMid} unit="회" onChange={(v) => setS({ tierMid: v })} /></div>
       </Acc>
 
       {/* 기타 */}
       <Acc id="etc" openId={openId} setOpen={setOpenId} title="🌸 생리주기 · 목표값 · 성분" desc="분석 기준 설정">
-        <Row icon="🌸" title="생리주기" sub={state.cycleInfo.lastPeriodStart ? `시작 ${state.cycleInfo.lastPeriodStart} · ${state.cycleInfo.cycleLen}일` : "미설정"} open={row === "ci"} onToggle={() => tgl("ci")}>
-          <Field label="마지막 생리 시작일">
-            <input type="date" value={state.cycleInfo.lastPeriodStart || ""} onChange={(e) => setState((s) => ({ ...s, cycleInfo: { ...s.cycleInfo, lastPeriodStart: e.target.value || null } }))}
-              className="w-full px-3 py-2.5 rounded-xl text-sm" style={{ background: C.card, border: `1px solid ${C.line}`, color: C.ink, outline: "none" }} />
-          </Field>
-          <div className="flex items-center justify-between"><span className="text-sm" style={{ color: C.ink }}>평균 주기</span>
-            <NumStep value={state.cycleInfo.cycleLen} unit="일" onChange={(v) => setState((s) => ({ ...s, cycleInfo: { ...s.cycleInfo, cycleLen: v } }))} /></div>
-        </Row>
-        <Row icon="🎯" title="목표값" sub={`물 ${S.waterGoal}잔`} open={row === "goal"} onToggle={() => tgl("goal")}>
-          <div className="flex items-center justify-between"><span className="text-sm" style={{ color: C.ink }}>하루 물</span><NumStep value={S.waterGoal} unit="잔" onChange={(v) => setS({ waterGoal: v })} /></div>
-        </Row>
-        <Row icon="🧪" title="내 성분 프로필" sub={`주의 ${state.profile.avoid.length}개 · 도움 ${state.profile.good.length}개`} open={row === "prof"} onToggle={() => tgl("prof")}>
-          <div className="space-y-1.5 mb-2">
-            {state.profile.avoid.map((a, i) => (
-              <div key={i} className="flex items-center gap-1.5">
-                <span className="flex-1 text-sm font-semibold px-3 py-2 rounded-xl" style={{ background: C.redSoft, color: C.red }}>{a.name} · {a.kind}</span>
-                <button onClick={() => setState((s) => ({ ...s, profile: { ...s.profile, avoid: s.profile.avoid.filter((_, j) => j !== i) } }))}
-                  className="w-8 h-8 rounded-lg text-xs font-extrabold" style={{ background: C.redSoft, color: C.red, border: "none" }}>✕</button>
-              </div>
-            ))}
+        <div className="text-xs font-bold mb-1.5" style={{ color: C.sub }}>🌸 생리주기</div>
+        <Field label="마지막 생리 시작일">
+          <input type="date" value={state.cycleInfo.lastPeriodStart || ""} onChange={(e) => setState((s) => ({ ...s, cycleInfo: { ...s.cycleInfo, lastPeriodStart: e.target.value || null } }))}
+            className="w-full px-3 py-2.5 rounded-xl text-sm" style={{ background: C.card, border: `1px solid ${C.line}`, color: C.ink, outline: "none" }} />
+        </Field>
+        <div className="flex items-center justify-between mb-4"><span className="text-sm" style={{ color: C.ink }}>평균 주기</span>
+          <NumStep value={state.cycleInfo.cycleLen} unit="일" onChange={(v) => setState((s) => ({ ...s, cycleInfo: { ...s.cycleInfo, cycleLen: v } }))} /></div>
+
+        <div className="text-xs font-bold mb-1.5 pt-3" style={{ color: C.sub, borderTop: `1px solid ${C.line}` }}>🎯 목표값</div>
+        <div className="flex items-center justify-between mb-4"><span className="text-sm" style={{ color: C.ink }}>하루 물</span><NumStep value={S.waterGoal} unit="잔" onChange={(v) => setS({ waterGoal: v })} /></div>
+
+        <div className="text-xs font-bold mb-1.5 pt-3" style={{ color: C.sub, borderTop: `1px solid ${C.line}` }}>🧪 주의 성분</div>
+        <div className="flex flex-wrap gap-1.5 mb-2">
+          {state.profile.avoid.map((a, i) => (
+            <DragCard key={`${i}:${a.name}`} id={`${i}:${a.name}`}
+              dragState={{ dragId: null, overId: null, grip: () => ({}) }}
+              active={addingAvoid === i} onTap={() => setAddingAvoid(addingAvoid === i ? false : i)}>
+              {a.name} · {a.kind}
+            </DragCard>
+          ))}
+        </div>
+        {typeof addingAvoid === "number" && (
+          <div className="flex items-center gap-1.5 mb-2 p-2 rounded-xl" style={{ background: C.graySoft }}>
+            <button onClick={() => { setState((s) => ({ ...s, profile: { ...s.profile, avoid: s.profile.avoid.filter((_, j) => j !== addingAvoid) } })); setAddingAvoid(false); }}
+              className="px-3 py-1.5 rounded-lg text-xs font-bold" style={{ background: C.redSoft, color: C.red, border: "none" }}>이 성분 삭제</button>
           </div>
-          <Input value={na} onChange={(e) => setNa(e.target.value)} placeholder="주의 성분 이름" className="w-full mb-2" />
-          <div className="flex gap-1.5 mb-4">
-            {["코메도제닉", "오클루시브"].map((k) => (
-              <Chip key={k} active onClick={() => {
-                if (!na.trim()) return;
-                setState((s) => ({ ...s, profile: { ...s.profile, avoid: s.profile.avoid.concat([{ name: na.trim(), kind: k }]) } })); setNa("");
-              }}>+ {k}</Chip>
-            ))}
-          </div>
-          <div className="text-xs font-semibold mb-1.5" style={{ color: C.sub }}>도움 되는 성분</div>
-          <div className="flex flex-wrap gap-1.5">
-            {state.profile.good.map((g, i) => (
-              <button key={i} onClick={() => setState((s) => ({ ...s, profile: { ...s.profile, good: s.profile.good.filter((_, j) => j !== i) } }))}
-                className="px-3 py-2 rounded-xl text-sm font-semibold" style={{ background: C.greenSoft, color: C.green, border: "none" }}>{g} ✕</button>
-            ))}
-          </div>
-        </Row>
-        <Row icon="🗂️" title="데이터 관리" sub={`기록된 날 ${Object.keys(state.days).length}일`} open={row === "data"} onToggle={() => tgl("data")}>
-          <div className="flex gap-2 mb-2">
-            <Btn kind="soft" className="flex-1 py-2! text-xs" onClick={exportJSON}>백업 (JSON)</Btn>
-            <Btn kind="soft" className="flex-1 py-2! text-xs" onClick={exportCSV}>일별 표 (CSV)</Btn>
-          </div>
-          <div className="text-xs mb-3" style={{ color: C.gray }}>JSON은 전체 백업·복원용, CSV는 엑셀에서 열어보는 용도예요. 기록은 이 브라우저에만 있으니 기기를 바꾸기 전에 꼭 백업해 두세요. (사진은 JSON에 담기지 않아요)</div>
-          <Btn kind="danger" className="w-full" onClick={resetAll}>전체 초기화</Btn>
-        </Row>
+        )}
+        <div className="flex items-center gap-1.5 mb-1.5">
+          <Input value={na.name} onChange={(e) => setNa({ ...na, name: e.target.value })} placeholder="주의 성분 이름" className="flex-1 py-1.5!" />
+        </div>
+        <div className="flex gap-1.5 mb-4">
+          {["코메도제닉", "오클루시브"].map((k) => (
+            <Chip key={k} dense active={na.kind === k} onClick={() => setNa({ ...na, kind: k })}>{k}</Chip>
+          ))}
+          <button onClick={() => {
+            if (!na.name.trim()) return;
+            setState((s) => ({ ...s, profile: { ...s.profile, avoid: s.profile.avoid.concat([{ name: na.name.trim(), kind: na.kind }]) } }));
+            setNa({ name: "", kind: na.kind });
+          }} className="px-3 py-1.5 rounded-lg text-xs font-bold ml-auto" style={{ background: C.accent, color: "#fff", border: "none" }}>추가</button>
+        </div>
+
+        <div className="text-xs font-bold mb-1.5 pt-3" style={{ color: C.sub, borderTop: `1px solid ${C.line}` }}>도움 되는 성분</div>
+        <SimpleCardList list={state.profile.good} onChange={(v) => setState((s) => ({ ...s, profile: { ...s.profile, good: v } }))} placeholder="예: 세라마이드" />
+
+        <div className="text-xs font-bold mb-1.5 pt-3 mt-2" style={{ color: C.sub, borderTop: `1px solid ${C.line}` }}>🗂️ 데이터 관리 · 기록된 날 {Object.keys(state.days).length}일</div>
+        <div className="flex gap-2 mb-2">
+          <Btn kind="soft" className="flex-1 py-2! text-xs" onClick={exportJSON}>백업 (JSON)</Btn>
+          <Btn kind="soft" className="flex-1 py-2! text-xs" onClick={exportCSV}>일별 표 (CSV)</Btn>
+        </div>
+        <div className="text-xs mb-3" style={{ color: C.gray }}>기록은 이 브라우저에만 있으니 기기를 바꾸기 전에 꼭 백업해 두세요. (사진은 JSON에 담기지 않아요)</div>
+        <Btn kind="danger" className="w-full" onClick={resetAll}>전체 초기화</Btn>
       </Acc>
     </div>
   );
@@ -2010,7 +2157,6 @@ export default function BodySignal() {
         const r = await storage.get("bodysignal-v5");
         if (r?.value) st = migrate(JSON.parse(r.value));
         else {
-          // v4(끼니 구분 이전) 백업이 있으면 이어받는다
           const legacy = await storage.get("bodysignal-v4");
           if (legacy?.value) st = migrate(JSON.parse(legacy.value));
         }
@@ -2070,27 +2216,12 @@ export default function BodySignal() {
     setDate(dkey());
   };
 
-  /* ── 오늘(선택한 날) 진행 현황 — 퍼센트가 아니라 슬롯별 완료 여부 ── */
-  const progress = useMemo(() => {
-    if (!state) return { skin: [], meal: [], snacks: 0, body: { done: false, n: 0, dueLeft: 0 }, skinResult: false, doneCount: 0, totalCount: 0, allDone: false };
-    const skin = SKIN_SLOTS.map((slot) => ({ slot, done: skinSlotDone(day, slot) }));
-    const meal = MEAL_MAIN.map((slot) => ({ slot, done: mealsOf(day, slot).length > 0 }));
-    const snacks = mealsOf(day, SNACK).length;
-    const bodyN = (day.muscle || []).length;
-    const dueLeft = state.muscles.filter((m) => {
-      const done = (day.muscle || []).some((s) => s.muscleId === m.id);
-      if (done) return false;
-      const g = daysSince(m.lastCare);
-      return g === null || g >= m.cycleDays;
-    }).length;
-    const skinResult = Object.keys(day.skin?.result?.zones || {}).length > 0;
-    const c = day.common || {};
-    const commonDone = (c.sleep ? 1 : 0) + (c.stress ? 1 : 0) + ((c.water || 0) >= state.settings.waterGoal ? 1 : 0);
-    const doneCount = skin.filter((s) => s.done).length + (skinResult ? 1 : 0) + meal.filter((s) => s.done).length + (bodyN > 0 ? 1 : 0) + commonDone;
-    const totalCount = SKIN_SLOTS.length + 1 + MEAL_MAIN.length + 1 + 3;
-    return { skin, meal, snacks, body: { done: bodyN > 0, n: bodyN, dueLeft }, skinResult, doneCount, totalCount, allDone: doneCount >= totalCount };
-  }, [state, day]);
+  const markCycleDone = (id) => {
+    setState((s) => ({ ...s, cycles: s.cycles.map((c) => c.id === id ? { ...c, lastDone: today } : c) }));
+    flash("오늘 한 것으로 기록했어요 ✓");
+  };
 
+  /* ── 홈 화면 리마인더 보드 — 주기 항목 + 근육 + 괄사 + 디바이스 ── */
   const board = useMemo(() => {
     if (!state) return [];
     const dl = state.settings.defaultLead ?? 1;
@@ -2106,31 +2237,16 @@ export default function BodySignal() {
       ...state.cycles.map((c) => mk("c" + c.id, c.id, "cycle", c.name, c.part, c.cycleDays, c.lastDone, c.lead, c.icon || "✨")),
       ...state.muscles.map((m) => mk("m" + m.id, m.id, "muscle", m.name, "바디", m.cycleDays, m.lastCare, m.lead, m.icon || "💪")),
       ...state.faceTools.map((f) => mk("f" + f.id, f.id, "face", f.name, "얼굴", f.cycleDays, f.lastUsed, f.lead, f.icon || "💖")),
+      ...state.devices.map((dv) => mk("dv" + dv.id, dv.id, "device", dv.name, "피부", dv.cycleDays, dv.lastUsed, dv.lead, dv.icon || "🔌")),
     ].sort((a, b) => b.ratio - a.ratio);
   }, [state]);
-
-  const doBoard = (it) => {
-    if (it.kind === "cycle") {
-      setState((s) => ({ ...s, cycles: s.cycles.map((c) => c.id === it.id ? { ...c, lastDone: today } : c) }));
-      if (it.part === "피부") {
-        const sk = day.skin || {};
-        setDay({ skin: { ...sk, applied: (sk.applied || []).concat([{ id: uid(), productId: it.id, slot: "저녁", amount: "케어", method: "기기/도구", feels: [], t: nowHM() }]) } });
-      }
-    } else if (it.kind === "muscle") {
-      setState((s) => ({ ...s, muscles: s.muscles.map((m) => m.id === it.id ? { ...m, lastCare: today } : m) }));
-      setDay({ muscle: (day.muscle || []).concat([{ id: uid(), muscleId: it.id, moveId: null, move: "간단 케어", feel: null, t: nowHM() }]) });
-    } else {
-      setState((s) => ({ ...s, faceTools: s.faceTools.map((f) => f.id === it.id ? { ...f, lastUsed: today } : f) }));
-      setDay({ face: { ...(day.face || {}), tools: (day.face?.tools || []).concat([{ id: uid(), toolId: it.id, t: nowHM() }]) } });
-    }
-    flash("완료로 기록했어요 ✓");
-  };
 
   /* ═══════ 분석 ═══════ */
   const causePresent = (d, cause) => {
     if (!d) return false;
     const [type, key] = cause.split(":");
-    if (type === "product") return appliedOf(d).some((a) => a.productId === key) || allCleansers(d).includes(key);
+    if (type === "product") return cosmeticsOf(d).some((a) => a.productId === key) || allCleansers(d).includes(key);
+    if (type === "device") return usedIdsOf(d).includes(key);
     if (type === "face") return (d.face?.tools || []).some((a) => a.toolId === key);
     if (type === "tag") return mealsOf(d).some((m) => {
       const t = m.tags || {};
@@ -2160,7 +2276,7 @@ export default function BodySignal() {
   const causeRecorded = (d, cause) => {
     if (!d) return false;
     const t = cause.split(":")[0];
-    if (t === "product" || t === "wash") return !!(appliedOf(d).length || allCleansers(d).length || Object.keys(allWashZones(d)).length);
+    if (t === "product" || t === "wash" || t === "device") return !!(appliedOf(d).length || Object.keys(allWashZones(d)).length);
     if (t === "face") return !!(d.face?.tools?.length);
     if (t === "tag") return !!(d.gut?.meals?.length);
     if (t === "common") {
@@ -2199,30 +2315,27 @@ export default function BodySignal() {
     Object.keys(state.days).forEach((k) => {
       const d = state.days[k];
       const eff = effectStatus(state.days, k, "피부 트러블", "2~3일 후");
-      const cr = kind === "face" ? !!(d.face?.tools?.length) : !!(appliedOf(d).length || allCleansers(d).length);
+      const cr = kind === "face" ? !!(d.face?.tools?.length) : !!(appliedOf(d).length);
       if (eff === null || !cr) { skipped++; return; }
-      const has = kind === "face" ? (d.face?.tools || []).some((a) => a.toolId === id)
-        : appliedOf(d).some((a) => a.productId === id) || allCleansers(d).includes(id);
+      const has = kind === "face" ? (d.face?.tools || []).some((a) => a.toolId === id) : usedIdsOf(d).includes(id);
       if (has) { n++; if (eff) hit++; } else { without++; if (eff) wHit++; }
     });
     return { n, without, skipped, withRate: n ? hit / n : 0, withoutRate: without ? wHit / without : 0, gap: (n ? hit / n : 0) - (without ? wHit / without : 0) };
   };
-  /* 항목 하나(화장품·클렌징·괄사·피부 시술)를 쓴 날짜를 전부 모은다 — 리포트의 사용 달력용 */
+  /* 항목 하나(화장품·클렌징·디바이스·괄사)를 쓴 날짜를 전부 모은다 — 리포트의 사용 달력용 */
   const itemUsageDates = (id) => {
     const set = new Set();
     Object.keys(state.days).forEach((k) => {
       const d = state.days[k];
-      if (appliedOf(d).some((a) => a.productId === id) || allCleansers(d).includes(id) || (d.face?.tools || []).some((f) => f.toolId === id)) {
-        set.add(k);
-      }
+      if (usedIdsOf(d).includes(id) || (d.face?.tools || []).some((f) => f.toolId === id)) set.add(k);
     });
     return set;
   };
   const itemOptions = useMemo(() => {
     if (!state) return [];
     return [
-      ...state.products.map((p) => ({ id: p.id, label: `${p.type === "cleanser" ? "🫧" : "💧"} ${p.brand ? p.brand + " " : ""}${p.name}` })),
-      ...state.cycles.filter((c) => c.part === "피부").map((c) => ({ id: c.id, label: `${c.icon || "⚡️"} ${c.name}` })),
+      ...state.products.map((p) => ({ id: p.id, label: `${p.type === "cleanser" ? "🫧" : p.type === "gel" ? "🧴" : "💧"} ${p.brand ? p.brand + " " : ""}${p.name}` })),
+      ...state.devices.map((dv) => ({ id: dv.id, label: `${dv.icon || "🔌"} ${dv.name}` })),
       ...state.faceTools.map((f) => ({ id: f.id, label: `${f.icon || "💖"} ${f.name}` })),
     ];
   }, [state]);
@@ -2248,6 +2361,8 @@ export default function BodySignal() {
   const nameOf = (id) => {
     const p = state.products.find((x) => x.id === id);
     if (p) return `${p.brand ? p.brand + " " : ""}${p.name}`;
+    const dv = state.devices.find((x) => x.id === id);
+    if (dv) return dv.name;
     const c = state.cycles.find((x) => x.id === id);
     if (c) return c.name;
     const f = state.faceTools.find((x) => x.id === id);
@@ -2257,10 +2372,12 @@ export default function BodySignal() {
   const dailyReport = useMemo(() => {
     if (!state) return { careGroups: [], careCount: 0, states: [], suspects: [], headline: "", hasIssue: false, mealSummary: null };
     const d = state.days[today] || {};
-    /* 케어를 하나의 목록이 아니라 부위별로 묶어서 보여준다 */
     const skinCares = [], bodyCares = [], faceCares = [];
     allCleansers(d).forEach((id) => skinCares.push({ icon: "🫧", text: `세안 · ${nameOf(id)}`, t: "" }));
-    appliedOf(d).forEach((a) => skinCares.push({ icon: "💧", text: `[${a.slot}] ${nameOf(a.productId)} (${a.amount}/${a.method})`, t: a.t }));
+    appliedOf(d).forEach((a) => {
+      if (a.kind === "device") skinCares.push({ icon: "🔌", text: `[${a.slot}] ${nameOf(a.deviceId)}${a.withCosmeticIds?.length ? ` · ${a.withCosmeticIds.map(nameOf).join(", ")}` : ""}`, t: a.t });
+      else skinCares.push({ icon: "💧", text: `[${a.slot}] ${nameOf(a.productId)} (${a.amount}/${a.method})`, t: a.t });
+    });
     (d.muscle || []).forEach((m) => {
       const mu = state.muscles.find((x) => x.id === m.muscleId);
       const mv = state.moves.find((x) => x.id === m.moveId);
@@ -2300,7 +2417,7 @@ export default function BodySignal() {
       [2, 3, 5, 6, 7].forEach((ago) => {
         const past = state.days[addDays(today, -ago)];
         if (!past) return;
-        const ids = [...new Set([...appliedOf(past).map((a) => a.productId), ...allCleansers(past)])];
+        const ids = [...new Set(usedIdsOf(past))];
         ids.forEach((id) => {
           if (suspects.some((s) => s.id === id)) return;
           suspects.push({ id, name: nameOf(id), dayAgo: ago, ...itemStats(id, "skin") });
@@ -2336,37 +2453,26 @@ export default function BodySignal() {
     const pCount = {}, mCount = {};
     keys.forEach((k) => {
       const d = state.days[k]; if (!d) return;
-      [...appliedOf(d).map((a) => a.productId), ...allCleansers(d)].forEach((id) => { pCount[id] = (pCount[id] || 0) + 1; });
+      usedIdsOf(d).forEach((id) => { pCount[id] = (pCount[id] || 0) + 1; });
       (d.muscle || []).forEach((m) => { mCount[m.muscleId] = (mCount[m.muscleId] || 0) + 1; });
       (d.face?.tools || []).forEach((f) => { mCount[f.toolId] = (mCount[f.toolId] || 0) + 1; });
     });
     const topProducts = Object.entries(pCount).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([id, n]) => ({ name: nameOf(id), n }));
     const topMuscles = Object.entries(mCount).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([id, n]) => ({ name: nameOf(id), n }));
-    const neglected = [...state.muscles, ...state.faceTools].filter((x) => !mCount[x.id]).map((x) => x.name);
+    const neglected = [...state.muscles, ...state.faceTools, ...state.devices].filter((x) => !mCount[x.id] && !pCount[x.id]).map((x) => x.name);
     let slots = 0, kept = 0;
-    [...state.cycles, ...state.muscles, ...state.faceTools].forEach((x) => {
+    [...state.cycles, ...state.muscles, ...state.faceTools, ...state.devices].forEach((x) => {
       const cd = x.cycleDays || 7;
       const expect = Math.max(1, Math.floor(days / cd));
       const actual = keys.filter((k) => {
         const d = state.days[k]; if (!d) return false;
-        return appliedOf(d).some((a) => a.productId === x.id)
-          || (d.muscle || []).some((m) => m.muscleId === x.id)
-          || (d.face?.tools || []).some((f) => f.toolId === x.id);
+        return usedIdsOf(d).includes(x.id) || (d.muscle || []).some((m) => m.muscleId === x.id) || (d.face?.tools || []).some((f) => f.toolId === x.id);
       }).length;
       slots += expect; kept += Math.min(actual, expect);
     });
     return { days, recordedDays, cycleKeep: slots ? kept / slots : 0, troubleDays, gutDays, skinLogged, gutLogged, missing, topProducts, topMuscles, neglected };
   };
 
-  const useCount = (id) => Object.values(state.days).filter((d) => appliedOf(d).some((a) => a.productId === id) || allCleansers(d).includes(id)).length;
-  const productInfo = (p) => {
-    const used = useCount(p.id);
-    const total = p.totalUses || 60;
-    const leftPct = Math.max(0, 1 - used / total);
-    const openedMonths = p.opened ? diffDays(p.opened, dkey()) / 30 : null;
-    const paoOver = openedMonths !== null && p.pao && openedMonths > p.pao;
-    return { used, total, leftPct, left: Math.max(0, total - used), openedMonths, paoOver, lowStock: leftPct <= 0.15 };
-  };
   const testInfo = (p) => {
     if (p.stage !== "테스트중" || !p.testStart) return null;
     const dayN = diffDays(p.testStart, dkey()) + 1;
@@ -2385,15 +2491,12 @@ export default function BodySignal() {
   };
   const testingOther = (id) => state.products.find((x) => x.stage === "테스트중" && x.id !== id);
   const startTest = (p) => {
-    setState((s) => ({ ...s, products: s.products.map((x) => x.id === p.id ? { ...x, stage: "테스트중", testStart: today, opened: x.opened || today } : x) }));
+    setState((s) => ({ ...s, products: s.products.map((x) => x.id === p.id ? { ...x, stage: "테스트중", testStart: today } : x) }));
     flash("테스트 시작 🧪");
   };
   const alerts = useMemo(() => {
-    if (!state) return { testing: [], stock: [], pao: [] };
-    const testing = state.products.filter((p) => p.stage === "테스트중");
-    const stock = state.products.filter((p) => p.stage !== "보관중" && productInfo(p).lowStock);
-    const pao = state.products.filter((p) => productInfo(p).paoOver);
-    return { testing, stock, pao };
+    if (!state) return { testing: [] };
+    return { testing: state.products.filter((p) => p.stage === "테스트중") };
   }, [state]);
 
   const [wxBusy, setWxBusy] = useState(false);
@@ -2429,7 +2532,7 @@ export default function BodySignal() {
     const head = ["날짜", "위상", "수면", "스트레스", "물", "기온", "습도", "쓴제품", "피부트러블", "속불편", "케어부위", "괄사", "식사수", "식사요약"];
     const rows = Object.keys(state.days).sort().map((k) => {
       const d = state.days[k], c = d.common || {};
-      const prods = [...new Set([...appliedOf(d).map((a) => a.productId), ...allCleansers(d)])].map(nameOf).join(" | ");
+      const prods = [...new Set(usedIdsOf(d))].map(nameOf).join(" | ");
       const meals = mealsOf(d);
       return [k, phaseOf(k, state.cycleInfo) || "", c.sleep || "", c.stress || "", c.water || 0,
         c.weather?.temp ?? "", c.weather?.hum ?? "", prods,
@@ -2445,8 +2548,8 @@ export default function BodySignal() {
   const causeOptions = useMemo(() => {
     if (!state) return [];
     return [
-      ...state.products.map((p) => ({ v: `product:${p.id}`, l: `${p.type === "cleanser" ? "클렌징" : "화장품"} · ${p.brand ? p.brand + " " : ""}${p.name}` })),
-      ...state.cycles.map((c) => ({ v: `product:${c.id}`, l: `주기항목 · ${c.name}` })),
+      ...state.products.map((p) => ({ v: `product:${p.id}`, l: `${p.type === "cleanser" ? "클렌징" : p.type === "gel" ? "디바이스용 젤" : "화장품"} · ${p.brand ? p.brand + " " : ""}${p.name}` })),
+      ...state.devices.map((dv) => ({ v: `device:${dv.id}`, l: `디바이스 · ${dv.name}` })),
       ...state.faceTools.map((f) => ({ v: `face:${f.id}`, l: `괄사 · ${f.name}` })),
       { v: "tag:dairy", l: "음식 · 유제품" }, { v: "tag:flour", l: "음식 · 밀가루" },
       { v: "tag:oily", l: "음식 · 기름진 음식" }, { v: "tag:spicy", l: "음식 · 매운 음식" },
@@ -2523,12 +2626,12 @@ export default function BodySignal() {
 
         {tab !== "settings" && tab !== "report" && <DateBar date={date} setDate={setDate} isToday={isToday} />}
 
-        {tab === "home" && <HomeTab {...{ state, setState, day, setDay, progress, board, doBoard, bestPattern, causeLabel, tierOf, tierMsg, setTab, todayPhase, alerts, testInfo, productInfo, fetchWeather, wxBusy, wxErr, isToday }} />}
-        {tab === "skin" && <SkinTab {...{ state, setState, day, setDay, flash }} />}
+        {tab === "home" && <HomeTab {...{ state, setState, day, setDay, board, bestPattern, causeLabel, tierOf, tierMsg, setTab, todayPhase, alerts, testInfo, fetchWeather, wxBusy, wxErr, isToday }} />}
+        {tab === "skin" && <SkinTab {...{ state, setState, day, setDay, flash, date }} />}
         {tab === "muscle" && <MuscleTab {...{ state, setState, day, setDay, today: date, flash, photos, addPhoto }} />}
         {tab === "gut" && <GutTab {...{ state, setState, day, setDay, flash }} />}
         {tab === "report" && <ReportTab {...{ state, setState, today, dailyReport, rangeReport, hypoStats, causeLabel, tierOf, tierMsg, phaseStats, setTab, autoFindings, uid, itemOptions, itemUsageDates }} />}
-        {tab === "settings" && <SettingsTab {...{ state, setState, causeOptions, flash, productInfo, testInfo, testingOther, startTest, exportJSON, exportCSV, resetAll }} />}
+        {tab === "settings" && <SettingsTab {...{ state, setState, causeOptions, flash, testInfo, testingOther, startTest, markCycleDone, exportJSON, exportCSV, resetAll }} />}
       </div>
 
       {toast && (
