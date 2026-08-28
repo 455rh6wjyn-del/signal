@@ -294,10 +294,11 @@ const SectionTitle = ({ children, right }) => (
   </div>
 );
 const Chip = ({ active, onClick, children, tone, dense, style }) => (
-  <button onClick={onClick} className={dense ? "px-2.5 py-1.5 rounded-lg text-xs font-semibold" : "px-3 py-2 rounded-xl text-sm font-semibold"}
+  <button onClick={onClick} className={dense ? "px-2 py-1 rounded-md" : "px-2.5 py-1.5 rounded-lg"}
     style={{
       background: active ? (tone === "warn" ? C.redSoft : tone === "pink" ? C.pinkSoft : C.accentSoft) : C.graySoft,
-      color: active ? (tone === "warn" ? C.red : tone === "pink" ? C.pink : C.accentText) : C.sub, border: "none", ...style,
+      color: active ? (tone === "warn" ? C.red : tone === "pink" ? C.pink : C.accentText) : C.sub, border: "none",
+      fontSize: dense ? 11 : 12.5, fontWeight: 600, lineHeight: 1.4, ...style,
     }}>{children}</button>
 );
 const Badge = ({ tone = "gray", children }) => {
@@ -320,17 +321,20 @@ const NumStep = ({ value, onChange, unit, min = 1 }) => (
     <button onClick={() => onChange(value + 1)} className="w-8 h-8 rounded-xl font-extrabold" style={{ background: C.card, color: C.accentText, border: "none" }}>+</button>
   </div>
 );
-const Input = (p) => (
-  <input {...p} className={"px-3 py-2.5 rounded-xl text-sm " + (p.className || "")}
-    style={{ background: C.card, border: `1px solid ${C.line}`, color: C.ink, outline: "none", ...(p.style || {}) }} />
-);
+const Input = (p) => {
+  const { small, ...rest } = p;
+  return (
+    <input {...rest} className={(small ? "px-2.5 py-1.5 rounded-lg " : "px-3 py-2 rounded-xl ") + (p.className || "")}
+      style={{ background: C.card, border: `1px solid ${C.line}`, color: C.ink, outline: "none", fontSize: small ? 12.5 : 14, ...(p.style || {}) }} />
+  );
+};
 const Btn = ({ children, onClick, disabled, kind = "primary", className = "" }) => {
   const st = kind === "primary" ? { background: C.accent, color: "#fff" }
     : kind === "soft" ? { background: C.accentSoft, color: C.accentText }
       : kind === "danger" ? { background: C.redSoft, color: C.red }
         : { background: C.graySoft, color: C.sub };
   return (
-    <button onClick={onClick} disabled={disabled} className={"py-3 rounded-2xl text-sm font-bold " + className}
+    <button onClick={onClick} disabled={disabled} className={"py-2.5 rounded-xl text-sm font-bold " + className}
       style={{ ...st, border: "none", opacity: disabled ? 0.5 : 1 }}>{children}</button>
   );
 };
@@ -371,8 +375,9 @@ const IconPick = ({ cur, onPick }) => (
 
 /* ═══════ 드래그로 순서 바꾸기 ═══════
    포인터 이벤트만 쓴다(터치/마우스 공통) — 아이폰 사파리도 문제없이 동작한다.
-   손잡이(⠿)를 누르고 있는 동안만 드래그가 시작되고, 손가락 아래에 있는 카드를
-   document.elementFromPoint 로 찾아 실시간으로 표시만 하다가, 손을 떼는 순간 한 번에 순서를 바꾼다. */
+   카드 자체를 누르고 8px 이상 움직이면 드래그로, 움직이지 않고 떼면 탭(열기/닫기)으로 처리한다.
+   드래그 중엔 손가락 아래에 있는 카드를 document.elementFromPoint 로 찾아 표시만 하다가,
+   손을 떼는 순간 한 번에 순서를 바꾼다. */
 const useDragReorder = (items, onReorder) => {
   const [dragId, setDragId] = useState(null);
   const [overId, setOverId] = useState(null);
@@ -413,28 +418,45 @@ const useDragReorder = (items, onReorder) => {
     };
   }, [dragId]);
 
-  return {
-    dragId, overId,
-    grip: (id) => ({ onPointerDown: (e) => { e.preventDefault(); setDragId(id); setOverId(id); } }),
-  };
+  return { dragId, overId, startDrag: (id) => setDragId(id) };
 };
 
-/* 드래그 가능한 카드 하나 — 왼쪽 손잡이는 드래그 전용, 나머지는 탭으로 열고 닫는다 */
+/* 드래그 가능한 카드 하나 — 별도 손잡이 없이 카드 자체를 누른다.
+   움직임이 거의 없으면 탭(onTap), 8px 이상 움직이면 드래그로 판단한다. */
 const DragCard = ({ id, dragState, active, tone, onTap, children }) => {
-  const { dragId, overId, grip } = dragState;
+  const { dragId, overId, startDrag } = dragState;
   const dragging = String(dragId) === String(id);
   const over = overId != null && String(overId) === String(id) && !dragging;
+
+  const onPointerDown = (e) => {
+    const sx = e.clientX, sy = e.clientY;
+    let moved = false, started = false;
+    const onMove = (ev) => {
+      if (moved) return;
+      if (Math.hypot(ev.clientX - sx, ev.clientY - sy) > 8) {
+        moved = true;
+        if (!started) { started = true; startDrag(id); }
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      if (!moved) onTap();
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
   return (
-    <div data-drag-id={id} onClick={onTap} className="flex items-center gap-1 rounded-xl pl-1 pr-3 py-2 select-none cursor-pointer"
+    <div data-drag-id={id} onPointerDown={onPointerDown} className="rounded-lg select-none cursor-pointer"
       style={{
+        padding: "5px 9px",
         background: active ? (tone === "pink" ? C.pinkSoft : C.accentSoft) : C.graySoft,
         color: active ? (tone === "pink" ? C.pink : C.accentText) : C.sub,
         opacity: dragging ? 0.4 : 1,
         boxShadow: over ? `0 0 0 2px ${C.accent} inset` : "none",
-      }}>
-      <span {...grip(id)} className="w-5 text-center shrink-0" style={{ color: C.gray, touchAction: "none", fontSize: 13 }}>⠿</span>
-      <span className="text-xs font-semibold">{children}</span>
-    </div>
+        touchAction: "none", fontSize: 11.5, fontWeight: 600,
+      }}>{children}</div>
   );
 };
 
@@ -465,15 +487,15 @@ const SimpleCardList = ({ list, onChange, placeholder, tone }) => {
       </div>
       {openIdx > -1 && (
         <div className="flex items-center gap-1.5 mb-2 p-2 rounded-xl" style={{ background: C.graySoft }}>
-          <Input value={draftText} onChange={(e) => setDraftText(e.target.value)} className="flex-1 py-1.5!" />
-          <button onClick={saveEdit} className="px-3 py-1.5 rounded-lg text-xs font-bold shrink-0" style={{ background: C.accent, color: "#fff", border: "none" }}>저장</button>
-          <button onClick={removeEdit} className="px-3 py-1.5 rounded-lg text-xs font-bold shrink-0" style={{ background: C.redSoft, color: C.red, border: "none" }}>삭제</button>
+          <Input value={draftText} onChange={(e) => setDraftText(e.target.value)} small className="flex-1" />
+          <button onClick={saveEdit} className="px-2.5 py-1 rounded-lg text-xs font-bold shrink-0" style={{ background: C.accent, color: "#fff", border: "none" }}>저장</button>
+          <button onClick={removeEdit} className="px-2.5 py-1 rounded-lg text-xs font-bold shrink-0" style={{ background: C.redSoft, color: C.red, border: "none" }}>삭제</button>
         </div>
       )}
       <div className="flex items-center gap-1.5">
-        <Input value={newText} onChange={(e) => setNewText(e.target.value)} placeholder={placeholder} className="flex-1 py-1.5!" />
+        <Input value={newText} onChange={(e) => setNewText(e.target.value)} placeholder={placeholder} small className="flex-1" />
         <button onClick={() => { if (newText.trim()) { onChange(list.concat([newText.trim()])); setNewText(""); } }}
-          className="px-3 py-1.5 rounded-lg text-xs font-bold shrink-0" style={{ background: C.accentSoft, color: C.accentText, border: "none" }}>추가</button>
+          className="px-2.5 py-1 rounded-lg text-xs font-bold shrink-0" style={{ background: C.accentSoft, color: C.accentText, border: "none" }}>추가</button>
       </div>
     </div>
   );
@@ -503,14 +525,19 @@ const ObjectCardList = ({ items, openId, setOpenId, labelOf, toneOf, onReorder, 
 };
 
 /* 날짜 이동 막대 — 지난 날짜에도 기록할 수 있다. 요란하지 않게 아주 얇게 */
+/* 실제 <input type=date> 는 안 보이게 겹쳐두고, 달력 아이콘 자리를 탭하면 그게 눌린다
+   (iOS 사파리에서 인라인으로 펼쳐진 날짜 입력이 레이아웃을 깨던 문제를 피했다). */
 const DateBar = ({ date, setDate, isToday }) => (
   <div className="flex items-center gap-1 mb-4 px-1">
     <button onClick={() => setDate(addDays(date, -1))} className="w-7 h-7 rounded-lg text-sm shrink-0"
       style={{ background: "none", color: C.sub, border: "none" }}>‹</button>
     <div className="flex-1 flex items-baseline justify-center gap-1.5 min-w-0">
       <span className="text-sm font-bold truncate" style={{ color: isToday ? C.ink : C.accentText }}>{prettyDate(date)}</span>
-      <input type="date" value={date} max={dkey()} onChange={(e) => e.target.value && setDate(e.target.value)}
-        className="text-xs" style={{ background: "none", border: "none", color: C.gray, outline: "none", width: 14, opacity: 0.6 }} />
+      <span className="relative inline-flex items-center justify-center shrink-0" style={{ width: 18, height: 18 }}>
+        <span style={{ fontSize: 12, opacity: 0.5, pointerEvents: "none" }}>📅</span>
+        <input type="date" value={date} max={dkey()} onChange={(e) => e.target.value && setDate(e.target.value)}
+          className="absolute inset-0" style={{ opacity: 0, border: "none", outline: "none" }} />
+      </span>
     </div>
     <button onClick={() => setDate(addDays(date, 1))} disabled={isToday}
       className="w-7 h-7 rounded-lg text-sm shrink-0" style={{ background: "none", color: C.sub, border: "none", opacity: isToday ? 0.3 : 1 }}>›</button>
@@ -539,17 +566,18 @@ const shrink = (file, max = 520) => new Promise((res, rej) => {
 /* ═══════ 홈 ═══════ */
 /* 정보 표시용 카드 — 눌러서 완료 처리하는 기능은 없다.
    기록은 각 탭(피부/바디)에서 직접 한다. 크기를 줄여서 한눈에 여러 개가 들어오게 했다. */
+/* 이름 길이와 상관없이 카드 모양이 늘 같도록 높이를 고정하고, 세 줄을 균등하게 나눈다 */
 const Tile = ({ it }) => {
   const tone = it.over ? C.red : it.due ? C.yellow : C.green;
   const head = it.gap === null ? "처음" : it.over ? `+${it.gap - it.cycleDays + 1}일` : `D-${Math.max(0, it.left)}`;
   return (
-    <div className="rounded-2xl p-3" style={{ background: C.card }}>
-      <div className="flex items-center gap-1.5 mb-1">
-        <span className="text-sm">{it.icon}</span>
+    <div className="rounded-2xl p-3 flex flex-col justify-between" style={{ background: C.card, height: 92 }}>
+      <div className="flex items-center gap-1.5">
+        <span className="text-sm shrink-0">{it.icon}</span>
         <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: tone }} />
         <span className="text-xs font-semibold truncate" style={{ color: C.sub }}>{it.part}</span>
       </div>
-      <div className="text-xs font-bold mb-1.5 leading-tight truncate" style={{ color: C.ink }}>{it.name}</div>
+      <div className="text-xs font-bold leading-tight truncate" style={{ color: C.ink }}>{it.name}</div>
       <div className="flex items-baseline gap-1">
         <span className="text-base font-extrabold" style={{ color: tone }}>{head}</span>
         <span className="text-[10px]" style={{ color: C.sub }}>{it.gap === null ? "기록 없음" : `${it.gap}일째`}</span>
@@ -846,7 +874,7 @@ function SkinSlotEditor({ date, slot, day, setDay, state, setState, flash }) {
       <RoutinePanel presets={state.presets} setState={setState} slot={slot} products={state.products} devices={state.devices} onLoad={loadPreset} />
 
       <Card>
-        <SectionTitle right={<Badge tone="accent">① 세안</Badge>}>{slot} 세안</SectionTitle>
+        <SectionTitle>Step 1. {slot} 세안</SectionTitle>
         <Field label="클렌징 제품">
           {cleansersAll.length === 0 && <div className="text-xs mb-2" style={{ color: C.sub }}>설정 → 내 화장품에서 클렌징을 등록해 주세요.</div>}
           <div className="flex flex-wrap gap-1.5">
@@ -871,7 +899,7 @@ function SkinSlotEditor({ date, slot, day, setDay, state, setState, flash }) {
       </Card>
 
       <Card>
-        <SectionTitle right={<Badge tone="accent">② 화장품</Badge>}>{slot} 화장품</SectionTitle>
+        <SectionTitle>Step 2. {slot} 화장품</SectionTitle>
         <Field label="바른 화장품 · 여러 개 선택 가능">
           <div className="flex flex-wrap gap-1.5">
             {cosmeticsAll.map((p) => (
@@ -904,7 +932,7 @@ function SkinSlotEditor({ date, slot, day, setDay, state, setState, flash }) {
 
       {wipeDevices.length > 0 && (
         <Card>
-          <SectionTitle right={<Badge tone="accent">③ 디바이스</Badge>}>{slot} 디바이스</SectionTitle>
+          <SectionTitle>Step 3. {slot} 디바이스</SectionTitle>
           <Field label="닦아내는 디바이스">
             <div className="flex flex-wrap gap-1.5">
               {wipeDevices.map((d) => <Chip key={d.id} active={draft.wipeDeviceIds.includes(d.id)} onClick={() => toggle("wipeDeviceIds", d.id)}>{d.icon} {d.name}</Chip>)}
@@ -1241,117 +1269,147 @@ function MuscleTab({ state, setState, day, setDay, today, flash, photos, addPhot
 }
 
 /* ═══════ 이너 ═══════ */
+/* 음식 태그를 "#키워드" 몇 개로 요약한다 — 숫자 슬라이더를 보여주지 않고 결과만 보여준다 */
+const foodKeywords = (items) => {
+  if (!items.length) return [];
+  const avg = (k) => items.reduce((a, i) => a + (i.tags[k] || 0), 0) / items.length;
+  const any = (k) => items.some((i) => i.tags[k]);
+  const out = [];
+  const oily = avg("oily"); if (oily >= 2) out.push("기름짐"); else if (oily >= 1) out.push("약간 기름짐");
+  const spicy = avg("spicy"); if (spicy >= 2) out.push("매운맛"); else if (spicy >= 1) out.push("약간 매움");
+  const sugar = avg("sugar"); if (sugar >= 2) out.push("단맛");
+  if (any("dairy")) out.push("유제품");
+  if (any("flour")) out.push("밀가루");
+  if (any("caffeine")) out.push("카페인");
+  if (any("alcohol")) out.push("알코올");
+  return out;
+};
+
 function GutTab({ state, setState, day, setDay, flash }) {
   const gut = day.gut || {};
   const setGut = (p) => setDay({ gut: { ...gut, ...p } });
   const [slot, setSlot] = useState("점심");
-  const [mealName, setMealName] = useState("");
-  const [tags, setTags] = useState(null);
-  const [hits, setHits] = useState([]);
-  const [editId, setEditId] = useState(null);
+  const [showSaved, setShowSaved] = useState(false);
+  const [draftItems, setDraftItems] = useState([]); // 이번 끼니에 담는 중인 음식들
+  const [newName, setNewName] = useState("");
+  const [openDraftId, setOpenDraftId] = useState("");
   const blank = () => Object.fromEntries(state.symptoms.map((k) => [k, 0]));
   const [symp, setSymp] = useState(blank);
 
-  const onNameChange = (v) => {
-    setMealName(v);
-    if (editId) return;
-    if (!v.trim()) { setTags(null); setHits([]); return; }
-    const g = guessTags(v);
-    setTags(g.tags); setHits(g.hits);
+  const addDraft = (name, tags) => {
+    if (!name.trim()) return;
+    setDraftItems((d) => d.concat([{ id: uid(), name: name.trim(), tags: tags || guessTags(name).tags }]));
   };
-  const startEdit = (m) => { setEditId(m.id); setMealName(m.name); setTags({ ...m.tags }); setHits([]); setSlot(m.slot); };
-  const cancelEdit = () => { setEditId(null); setMealName(""); setTags(null); setHits([]); };
-
-  const saveMeal = () => {
-    if (!mealName.trim()) return;
-    const meal = { id: editId || uid(), t: editId ? gut.meals.find((m) => m.id === editId).t : nowHM(), slot, name: mealName.trim(), tags: tags || EMPTY_TAGS };
-    if (editId) {
-      setGut({ meals: gut.meals.map((m) => m.id === editId ? meal : m) });
-      flash("수정됐어요");
-    } else {
-      setGut({ meals: (gut.meals || []).concat([meal]) });
-      flash(`${slot} 식사 기록 완료 🍽️`);
-    }
-    cancelEdit();
+  const removeDraft = (id) => { setDraftItems((d) => d.filter((x) => x.id !== id)); if (openDraftId === id) setOpenDraftId(""); };
+  const updateDraft = (id, patch) => setDraftItems((d) => d.map((x) => x.id === id ? { ...x, tags: { ...x.tags, ...patch } } : x));
+  const saveAsMenu = (it) => {
+    setState((s) => ({ ...s, savedMeals: s.savedMeals.concat([{ id: uid(), name: it.name, tags: it.tags }]) }));
+    flash("메뉴로 저장됨 ⭐️");
   };
-  const deleteMeal = (id) => { setGut({ meals: gut.meals.filter((m) => m.id !== id) }); if (editId === id) cancelEdit(); };
-  const saveAsMenu = () => {
-    if (!mealName.trim() || !tags) return;
-    setState((s) => ({ ...s, savedMeals: s.savedMeals.concat([{ id: uid(), name: mealName.trim(), tags }]) }));
-    flash("메뉴 저장됨");
+  const commit = () => {
+    if (!draftItems.length) return;
+    const entries = draftItems.map((it) => ({ id: uid(), t: nowHM(), slot, name: it.name, tags: it.tags }));
+    setGut({ meals: (gut.meals || []).concat(entries) });
+    flash(`${slot} 식사 ${entries.length}개 기록 완료 🍽️`);
+    setDraftItems([]); setOpenDraftId("");
   };
 
   const list = mealsOf(day, slot);
+  const keywords = foodKeywords(draftItems);
 
   return (
     <div className="space-y-4">
       <Card>
-        <SectionTitle>🍽️ 식사 기록 <span className="text-xs font-normal" style={{ color: C.sub }}>· 이름을 넣으면 태그를 자동으로 추천해요</span></SectionTitle>
+        <SectionTitle>🍽️ 식사 기록</SectionTitle>
 
         <Field label="끼니">
           <div className="flex gap-1.5 flex-wrap">
             {MEAL_SLOTS.map((s) => (
-              <Chip key={s} active={slot === s} onClick={() => { setSlot(s); if (!editId) { setMealName(""); setTags(null); setHits([]); } }}>
+              <Chip key={s} active={slot === s} onClick={() => setSlot(s)}>
                 {s}{mealsOf(day, s).length > 0 ? ` (${mealsOf(day, s).length})` : ""}
               </Chip>
             ))}
           </div>
         </Field>
 
-        {state.savedMeals.length > 0 && !editId && (
-          <Field label="자주 먹는 메뉴">
-            <div className="flex flex-wrap gap-1.5">
-              {state.savedMeals.map((m) => <Chip key={m.id} active onClick={() => { setMealName(m.name); setTags({ ...m.tags }); setHits([]); }}>{m.name}</Chip>)}
+        {draftItems.length > 0 && (
+          <div className="mb-3">
+            <div className="flex flex-wrap gap-1.5 mb-2">
+              {draftItems.map((it) => (
+                <div key={it.id} className="flex items-center gap-1 rounded-lg" style={{ background: C.accentSoft, padding: "5px 4px 5px 9px" }}>
+                  <button onClick={() => setOpenDraftId(openDraftId === it.id ? "" : it.id)} style={{ background: "none", border: "none", color: C.accentText, fontSize: 11.5, fontWeight: 600 }}>{it.name}</button>
+                  <button onClick={() => removeDraft(it.id)} style={{ background: "none", border: "none", color: C.accentText, fontSize: 11, padding: "0 4px", opacity: 0.6 }}>✕</button>
+                </div>
+              ))}
             </div>
-          </Field>
-        )}
-
-        <Input value={mealName} onChange={(e) => onNameChange(e.target.value)} placeholder="음식 이름 (예: 삼겹살, 샐러드…)" className="w-full mb-2" />
-
-        {tags && (
-          <div className="mt-1 rounded-2xl p-3" style={{ background: C.graySoft }}>
-            {hits.length > 0 && (
-              <div className="text-xs mb-2 flex items-center gap-1.5 flex-wrap" style={{ color: C.accentText }}>
-                <span>🤖 "{hits.join(", ")}" 보고 추천함 · 필요하면 아래에서 고쳐 주세요</span>
+            {keywords.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {keywords.map((k) => <Badge key={k} tone="accent">#{k}</Badge>)}
               </div>
             )}
-            <div className="text-xs font-semibold mb-2" style={{ color: C.sub }}>태그 확인 · 틀린 건 탭해서 수정</div>
-            {TAG_LEVELS.map(([k, l]) => (
-              <div key={k} className="flex items-center gap-1.5 mb-1.5 flex-wrap">
-                <span className="text-xs font-bold w-12" style={{ color: C.ink }}>{l}</span>
-                {[0, 1, 2, 3].map((v) => <Chip key={v} active={tags[k] === v} onClick={() => setTags({ ...tags, [k]: v })}>{v}</Chip>)}
-              </div>
-            ))}
-            <div className="flex flex-wrap gap-1.5 mb-1.5">
-              {TAG_BOOLS.map(([k, l]) => <Chip key={k} active={tags[k]} onClick={() => setTags({ ...tags, [k]: !tags[k] })}>{l}</Chip>)}
-            </div>
-            <div className="flex items-center gap-1.5 mb-3">
-              <span className="text-xs font-bold w-12" style={{ color: C.ink }}>양</span>
-              {["적게", "보통", "많이"].map((v) => <Chip key={v} active={tags.amount === v} onClick={() => setTags({ ...tags, amount: v })}>{v}</Chip>)}
-            </div>
-            <div className="flex gap-2">
-              {editId && <Btn kind="danger" className="px-4" onClick={() => deleteMeal(editId)}>삭제</Btn>}
-              <Btn kind="ghost" className="flex-1" onClick={saveAsMenu}>메뉴로 저장</Btn>
-              <Btn className="flex-1" onClick={saveMeal}>{editId ? "수정 저장" : "기록하기"}</Btn>
-            </div>
-            {editId && <button onClick={cancelEdit} className="w-full text-xs mt-2" style={{ background: "none", border: "none", color: C.sub }}>수정 취소</button>}
           </div>
         )}
 
+        {openDraftId && (() => {
+          const it = draftItems.find((x) => x.id === openDraftId);
+          if (!it) return null;
+          return (
+            <div className="rounded-xl p-3 mb-3" style={{ background: C.graySoft }}>
+              {TAG_LEVELS.map(([k, l]) => (
+                <div key={k} className="flex items-center gap-1.5 mb-1.5 flex-wrap">
+                  <span className="text-xs font-bold w-10" style={{ color: C.ink }}>{l}</span>
+                  {[0, 1, 2, 3].map((v) => <Chip key={v} dense active={it.tags[k] === v} onClick={() => updateDraft(it.id, { [k]: v })}>{v}</Chip>)}
+                </div>
+              ))}
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {TAG_BOOLS.map(([k, l]) => <Chip key={k} dense active={it.tags[k]} onClick={() => updateDraft(it.id, { [k]: !it.tags[k] })}>{l}</Chip>)}
+              </div>
+              <div className="flex gap-2">
+                <Btn kind="ghost" className="flex-1 py-2! text-xs" onClick={() => saveAsMenu(it)}>⭐️ 메뉴로 저장</Btn>
+                <Btn kind="danger" className="flex-1 py-2! text-xs" onClick={() => removeDraft(it.id)}>빼기</Btn>
+              </div>
+            </div>
+          );
+        })()}
+
+        {state.savedMeals.length > 0 && (
+          <div className="mb-2">
+            <button onClick={() => setShowSaved((v) => !v)} className="flex items-center gap-1 mb-1.5" style={{ background: "none", border: "none", color: C.accentText, fontSize: 12, fontWeight: 700 }}>
+              자주 먹는 메뉴 {showSaved ? "▲" : "▼"}
+            </button>
+            {showSaved && (
+              <div className="flex flex-wrap gap-1.5">
+                {state.savedMeals.map((m) => <Chip key={m.id} onClick={() => addDraft(m.name, { ...m.tags })}>{m.name}</Chip>)}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="flex items-center gap-1.5 mb-3">
+          <Input small value={newName} onChange={(e) => setNewName(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") { addDraft(newName); setNewName(""); } }}
+            placeholder="음식 이름 (예: 삼겹살)" className="flex-1" />
+          <button onClick={() => { addDraft(newName); setNewName(""); }}
+            className="px-2.5 py-1 rounded-lg text-xs font-bold shrink-0" style={{ background: C.accentSoft, color: C.accentText, border: "none" }}>추가</button>
+        </div>
+
+        <Btn className="w-full" disabled={!draftItems.length} onClick={commit}>{slot} 식사로 기록하기</Btn>
         {AI_ENDPOINT && <div className="text-xs mt-2" style={{ color: C.gray }}>중계 서버가 연결돼 있어요 · 더 정확한 판단이 필요하면 사진도 첨부해 보세요.</div>}
       </Card>
 
       <Card>
         <SectionTitle right={<Badge tone={list.length ? "green" : "gray"}>{list.length}건</Badge>}>{slot} 기록</SectionTitle>
-        {list.length === 0 ? <div className="text-sm" style={{ color: C.sub }}>아직 기록이 없어요.</div>
-          : list.map((m) => (
-            <button key={m.id} onClick={() => startEdit(m)} className="w-full text-left flex items-center gap-2 py-1.5 px-2 -mx-2 rounded-lg mb-1"
-              style={{ background: editId === m.id ? C.accentSoft : "transparent", border: "none" }}>
-              <b className="text-sm" style={{ color: C.ink }}>{m.t}</b>
-              <span className="flex-1 text-sm" style={{ color: C.ink }}>{m.name}</span>
-              <span className="text-xs" style={{ color: C.accentText }}>수정</span>
-            </button>
-          ))}
+        {list.length === 0 ? <div className="text-sm" style={{ color: C.sub }}>아직 기록이 없어요.</div> : (
+          <div className="flex flex-wrap gap-1.5">
+            {list.map((m) => (
+              <div key={m.id} className="flex items-center gap-1 rounded-lg" style={{ background: C.graySoft, padding: "5px 4px 5px 9px" }}>
+                <span style={{ fontSize: 11.5, fontWeight: 600, color: C.ink }}>{m.name}</span>
+                <button onClick={() => setGut({ meals: gut.meals.filter((x) => x.id !== m.id) })}
+                  style={{ background: "none", border: "none", color: C.gray, fontSize: 11, padding: "0 4px" }}>✕</button>
+              </div>
+            ))}
+          </div>
+        )}
       </Card>
 
       <Card>
@@ -1425,7 +1483,7 @@ const MiniCalendar = ({ usedDates }) => {
 };
 
 /* ═══════ 리포트 ═══════ */
-function ReportTab({ state, setState, today, dailyReport, rangeReport, hypoStats, causeLabel, tierOf, tierMsg, phaseStats, setTab, autoFindings, uid, itemOptions, itemUsageDates }) {
+function ReportTab({ state, setState, today, date, dailyReport, rangeReport, hypoStats, causeLabel, tierOf, tierMsg, phaseStats, setTab, autoFindings, uid, itemOptions, itemUsageDates }) {
   const [seg, setSeg] = useState("day");
   const [itemId, setItemId] = useState("");
   const SEGS = [["day", "일간"], ["week", "주간"], ["month", "월간"], ["analysis", "분석"]];
@@ -1488,8 +1546,14 @@ function ReportTab({ state, setState, today, dailyReport, rangeReport, hypoStats
       {seg === "day" && (
         <>
           <Card style={{ borderLeft: `4px solid ${C.accent}` }}>
-            <SectionTitle>📋 {today} 리포트</SectionTitle>
-            <div className="text-sm" style={{ color: C.ink }}>{r.headline}</div>
+            <SectionTitle>📋 {prettyDate(date)} 리포트</SectionTitle>
+            <div className="text-sm mb-3" style={{ color: C.ink }}>{r.headline}</div>
+            <div className="flex gap-1.5">
+              {[["skin", "✨ 피부"], ["muscle", "💪 바디"], ["gut", "🍽️ 이너"]].map(([t, l]) => (
+                <button key={t} onClick={() => setTab(t)} className="flex-1 px-2 py-1.5 rounded-lg whitespace-nowrap"
+                  style={{ background: C.accentSoft, color: C.accentText, border: "none", fontSize: 11.5, fontWeight: 700 }}>{l} 고치기</button>
+              ))}
+            </div>
           </Card>
 
           {r.mealSummary && (
@@ -1670,7 +1734,7 @@ function ReportTab({ state, setState, today, dailyReport, rangeReport, hypoStats
 }
 
 /* ═══════ 설정 ═══════
-   모든 목록은 같은 모양이다 — 작은 카드로 쌓이고, 손잡이(⠿)를 끌면 순서가 바뀌고,
+   모든 목록은 같은 모양이다 — 작은 카드로 쌓이고, 카드를 눌러 끌면 순서가 바뀌고,
    탭하면 그 자리에서 바로 열려 수정·삭제한다. 새로 추가하는 칸은 항상 맨 아래, 작게. */
 function SettingsTab({ state, setState, causeOptions, flash, testInfo, testingOther, startTest, markCycleDone, exportJSON, exportCSV, resetAll }) {
   const [openId, setOpenId] = useState("");     // 큰 묶음(Acc) 하나만 열림
@@ -1725,7 +1789,7 @@ function SettingsTab({ state, setState, causeOptions, flash, testInfo, testingOt
   return (
     <div className="space-y-3">
       {/* 주기 항목 */}
-      <Acc id="cycles" openId={openId} setOpen={setOpenId} title="⏰ 주기 항목" desc={`${state.cycles.length}개 · 손잡이를 끌어 순서 변경`}>
+      <Acc id="cycles" openId={openId} setOpen={setOpenId} title="⏰ 주기 항목" desc={`${state.cycles.length}개 · 눌러서 끌면 순서 변경`}>
         <div className="flex items-center justify-between mb-3 p-3 rounded-2xl" style={{ background: C.accentSoft }}>
           <span className="text-xs font-bold" style={{ color: C.accentText }}>기본 알림 시점</span>
           <NumStep value={S.defaultLead ?? 1} min={0} unit="일 전" onChange={(v) => setS({ defaultLead: v })} />
@@ -1911,12 +1975,12 @@ function SettingsTab({ state, setState, causeOptions, flash, testInfo, testingOt
           )}
           addSlot={addingZone ? (
             <div className="rounded-xl p-3 mt-1 flex items-center gap-1.5" style={{ background: C.graySoft }}>
-              <Input value={nz} onChange={(e) => setNz(e.target.value)} placeholder="예: 목" className="flex-1 py-1.5!" />
+              <Input value={nz} onChange={(e) => setNz(e.target.value)} placeholder="예: 목" small className="flex-1" />
               <button onClick={() => {
                 if (!nz.trim()) return;
                 setState((s) => ({ ...s, zones: s.zones.concat([{ id: uid(), name: nz.trim(), detailed: false, subs: [] }]) }));
                 setNz(""); setAddingZone(false); flash("추가됨");
-              }} className="px-3 py-1.5 rounded-lg text-xs font-bold shrink-0" style={{ background: C.accent, color: "#fff", border: "none" }}>추가</button>
+              }} className="px-2.5 py-1 rounded-lg text-xs font-bold shrink-0" style={{ background: C.accent, color: "#fff", border: "none" }}>추가</button>
             </div>
           ) : <button onClick={() => setAddingZone(true)} className="mt-1 px-3 py-2 rounded-xl text-xs font-bold" style={{ background: C.accentSoft, color: C.accentText, border: "none" }}>+ 부위 추가</button>}
         />
@@ -2012,8 +2076,8 @@ function SettingsTab({ state, setState, causeOptions, flash, testInfo, testingOt
             return (
               <>
                 <div className="flex items-center gap-1.5 mb-2">
-                  <Input value={mv.name} onChange={(e) => upd("moves", mv.id, { name: e.target.value })} className="flex-1 py-1.5!" />
-                  <button onClick={() => setEditMove("")} className="px-3 py-1.5 rounded-lg text-xs font-bold shrink-0" style={{ background: C.accent, color: "#fff", border: "none" }}>저장</button>
+                  <Input value={mv.name} onChange={(e) => upd("moves", mv.id, { name: e.target.value })} small className="flex-1" />
+                  <button onClick={() => setEditMove("")} className="px-2.5 py-1 rounded-lg text-xs font-bold shrink-0" style={{ background: C.accent, color: "#fff", border: "none" }}>저장</button>
                 </div>
                 {usedBy.length > 0 && <div className="text-xs mb-2" style={{ color: C.sub }}>연결된 부위: {usedBy.map((m) => m.name).join(", ")}</div>}
                 <Btn kind="danger" className="w-full py-2! text-xs" onClick={() => {
@@ -2025,9 +2089,9 @@ function SettingsTab({ state, setState, causeOptions, flash, testInfo, testingOt
           }}
           addSlot={addingMove ? (
             <div className="rounded-xl p-3 mt-1 flex items-center gap-1.5" style={{ background: C.graySoft }}>
-              <Input value={nMove} onChange={(e) => setNMove(e.target.value)} placeholder="예: 폼롤러, 스쿼트…" className="flex-1 py-1.5!" />
+              <Input value={nMove} onChange={(e) => setNMove(e.target.value)} placeholder="예: 폼롤러, 스쿼트…" small className="flex-1" />
               <button onClick={() => { if (nMove.trim()) { setState((s) => ({ ...s, moves: s.moves.concat([{ id: uid(), name: nMove.trim() }]) })); setNMove(""); } }}
-                className="px-3 py-1.5 rounded-lg text-xs font-bold shrink-0" style={{ background: C.accent, color: "#fff", border: "none" }}>추가</button>
+                className="px-2.5 py-1 rounded-lg text-xs font-bold shrink-0" style={{ background: C.accent, color: "#fff", border: "none" }}>추가</button>
             </div>
           ) : <button onClick={() => setAddingMove(true)} className="mt-1 px-3 py-2 rounded-xl text-xs font-bold" style={{ background: C.accentSoft, color: C.accentText, border: "none" }}>+ 운동 추가</button>}
         />
@@ -2105,11 +2169,11 @@ function SettingsTab({ state, setState, causeOptions, flash, testInfo, testingOt
         {typeof addingAvoid === "number" && (
           <div className="flex items-center gap-1.5 mb-2 p-2 rounded-xl" style={{ background: C.graySoft }}>
             <button onClick={() => { setState((s) => ({ ...s, profile: { ...s.profile, avoid: s.profile.avoid.filter((_, j) => j !== addingAvoid) } })); setAddingAvoid(false); }}
-              className="px-3 py-1.5 rounded-lg text-xs font-bold" style={{ background: C.redSoft, color: C.red, border: "none" }}>이 성분 삭제</button>
+              className="px-2.5 py-1 rounded-lg text-xs font-bold" style={{ background: C.redSoft, color: C.red, border: "none" }}>이 성분 삭제</button>
           </div>
         )}
         <div className="flex items-center gap-1.5 mb-1.5">
-          <Input value={na.name} onChange={(e) => setNa({ ...na, name: e.target.value })} placeholder="주의 성분 이름" className="flex-1 py-1.5!" />
+          <Input value={na.name} onChange={(e) => setNa({ ...na, name: e.target.value })} placeholder="주의 성분 이름" small className="flex-1" />
         </div>
         <div className="flex gap-1.5 mb-4">
           {["코메도제닉", "오클루시브"].map((k) => (
@@ -2119,7 +2183,7 @@ function SettingsTab({ state, setState, causeOptions, flash, testInfo, testingOt
             if (!na.name.trim()) return;
             setState((s) => ({ ...s, profile: { ...s.profile, avoid: s.profile.avoid.concat([{ name: na.name.trim(), kind: na.kind }]) } }));
             setNa({ name: "", kind: na.kind });
-          }} className="px-3 py-1.5 rounded-lg text-xs font-bold ml-auto" style={{ background: C.accent, color: "#fff", border: "none" }}>추가</button>
+          }} className="px-2.5 py-1 rounded-lg text-xs font-bold ml-auto" style={{ background: C.accent, color: "#fff", border: "none" }}>추가</button>
         </div>
 
         <div className="text-xs font-bold mb-1.5 pt-3" style={{ color: C.sub, borderTop: `1px solid ${C.line}` }}>도움 되는 성분</div>
@@ -2371,7 +2435,7 @@ export default function BodySignal() {
 
   const dailyReport = useMemo(() => {
     if (!state) return { careGroups: [], careCount: 0, states: [], suspects: [], headline: "", hasIssue: false, mealSummary: null };
-    const d = state.days[today] || {};
+    const d = state.days[date] || {};
     const skinCares = [], bodyCares = [], faceCares = [];
     allCleansers(d).forEach((id) => skinCares.push({ icon: "🫧", text: `세안 · ${nameOf(id)}`, t: "" }));
     appliedOf(d).forEach((a) => {
@@ -2415,7 +2479,7 @@ export default function BodySignal() {
     const suspects = [];
     if (hasIssue) {
       [2, 3, 5, 6, 7].forEach((ago) => {
-        const past = state.days[addDays(today, -ago)];
+        const past = state.days[addDays(date, -ago)];
         if (!past) return;
         const ids = [...new Set(usedIdsOf(past))];
         ids.forEach((id) => {
@@ -2430,12 +2494,13 @@ export default function BodySignal() {
     }
     suspects.sort((a, b) => b.gap - a.gap);
 
+    const dayWord = date === today ? "오늘" : "이 날";
     const headline = hasIssue
-      ? `오늘은 눈에 띄는 변화가 있어요. 케어 ${careCount}건 기록됨. 아래에서 며칠 전 기록을 함께 볼 수 있어요.`
-      : careCount ? `오늘 케어 ${careCount}건 기록됨. 특별한 이상 신호는 없어요 ✨`
-        : "아직 오늘 기록이 없어요. 홈에서 오늘 할 일부터 체크해 보세요.";
+      ? `${dayWord}은 눈에 띄는 변화가 있어요. 케어 ${careCount}건 기록됨. 아래에서 며칠 전 기록을 함께 볼 수 있어요.`
+      : careCount ? `${dayWord} 케어 ${careCount}건 기록됨. 특별한 이상 신호는 없어요 ✨`
+        : `아직 ${dayWord} 기록이 없어요. 피부·바디·이너 탭에서 바로 기록하거나 고칠 수 있어요.`;
     return { careGroups, careCount, states, suspects: suspects.slice(0, 4), headline, hasIssue, mealSummary: summary };
-  }, [state, today]);
+  }, [state, date, today]);
 
   const rangeReport = (days) => {
     const empty = { days, recordedDays: 0, cycleKeep: 0, troubleDays: 0, gutDays: 0, skinLogged: 0, gutLogged: 0, missing: days, topProducts: [], topMuscles: [], neglected: [] };
@@ -2624,13 +2689,13 @@ export default function BodySignal() {
             style={{ background: dueCount ? C.redSoft : C.greenSoft, color: dueCount ? C.red : C.green }}>{dueCount ? `⭐️ ${dueCount}` : "✓"}</span>
         </div>
 
-        {tab !== "settings" && tab !== "report" && <DateBar date={date} setDate={setDate} isToday={isToday} />}
+        {tab !== "settings" && <DateBar date={date} setDate={setDate} isToday={isToday} />}
 
         {tab === "home" && <HomeTab {...{ state, setState, day, setDay, board, bestPattern, causeLabel, tierOf, tierMsg, setTab, todayPhase, alerts, testInfo, fetchWeather, wxBusy, wxErr, isToday }} />}
         {tab === "skin" && <SkinTab {...{ state, setState, day, setDay, flash, date }} />}
         {tab === "muscle" && <MuscleTab {...{ state, setState, day, setDay, today: date, flash, photos, addPhoto }} />}
         {tab === "gut" && <GutTab {...{ state, setState, day, setDay, flash }} />}
-        {tab === "report" && <ReportTab {...{ state, setState, today, dailyReport, rangeReport, hypoStats, causeLabel, tierOf, tierMsg, phaseStats, setTab, autoFindings, uid, itemOptions, itemUsageDates }} />}
+        {tab === "report" && <ReportTab {...{ state, setState, today, date, dailyReport, rangeReport, hypoStats, causeLabel, tierOf, tierMsg, phaseStats, setTab, autoFindings, uid, itemOptions, itemUsageDates }} />}
         {tab === "settings" && <SettingsTab {...{ state, setState, causeOptions, flash, testInfo, testingOther, startTest, markCycleDone, exportJSON, exportCSV, resetAll }} />}
       </div>
 
